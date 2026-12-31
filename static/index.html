@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iinferences — пульт</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div>
+      <h1>iinferences</h1>
+      <div class="sub">пульт управления ИИ-инференс-движками</div>
+    </div>
+    <nav>
+      <button class="btn" id="btn-settings" type="button">Настройки</button>
+      <button class="btn" id="btn-token" type="button">Токен</button>
+      <button class="btn danger" id="btn-shutdown" type="button">Выключить пульт</button>
+    </nav>
+  </header>
+
+  <div id="banner-demo" class="banner warn" hidden></div>
+  <div id="banner-parallel" class="banner warn" hidden></div>
+
+  <section id="token-card" class="card token" hidden>
+    <h2>Токен доступа</h2>
+    <p class="meta">Пульт доступен из локальной сети. Введи токен из
+      <code>config/manager.cfg</code> — он сохранится в этом браузере.</p>
+    <form id="token-form">
+      <input id="token-input" type="password" autocomplete="off" placeholder="токен">
+      <button class="btn primary" type="submit">Войти</button>
+    </form>
+    <div id="token-error" class="msg error" hidden></div>
+  </section>
+
+  <main id="cards" hidden></main>
+
+  <div id="fatal" class="banner error" hidden></div>
+
+  <footer id="foot"></footer>
+
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

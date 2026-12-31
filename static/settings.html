@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iinferences — настройки</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div>
+      <h1>Настройки</h1>
+      <div class="sub">параметры движков и пульта — каждый в виде одного текстового блока</div>
+    </div>
+    <nav>
+      <a class="btn" href="/">← Пульт</a>
+    </nav>
+  </header>
+
+  <div class="banner warn">
+    Держатель токена может исполнять команды от имени пользователя пульта:
+    <code>start</code> и <code>stop</code> берутся из текстовых блоков ниже.
+  </div>
+
+  <section id="token-card" class="card token" hidden>
+    <h2>Токен доступа</h2>
+    <p class="meta">Введи токен из <code>config/manager.cfg</code> — он сохранится в этом браузере.</p>
+    <form id="token-form">
+      <input id="token-input" type="password" autocomplete="off" placeholder="токен">
+      <button class="btn primary" type="submit">Войти</button>
+    </form>
+    <div id="token-error" class="msg error" hidden></div>
+  </section>
+
+  <div id="workspace" class="settings-grid" hidden>
+
+    <aside class="side">
+      <h2>Движки</h2>
+      <div id="engine-list"></div>
+      <div class="side-actions">
+        <button class="btn" id="btn-add" type="button">Добавить движок</button>
+        <button class="btn danger" id="btn-del" type="button">Удалить движок</button>
+      </div>
+
+      <h2>Пульт</h2>
+      <div id="manager-item"></div>
+    </aside>
+
+    <section class="editor">
+      <div class="editor-head">
+        <h2 id="editor-title">—</h2>
+        <a class="btn" id="btn-repo" href="#" target="_blank" rel="noopener" hidden>Репозиторий</a>
+      </div>
+
+      <textarea id="text" spellcheck="false" placeholder="выбери движок слева"></textarea>
+
+      <div id="parallel-row" hidden>
+        <label class="check">
+          <input type="checkbox" id="allow-parallel">
+          Несколько движков одновременно
+        </label>
+        <div class="hint">на хосте 8 GB VRAM, Strata уже держит около 7,7 GB — одновременный
+          запуск почти наверняка закончится ошибкой нехватки памяти</div>
+      </div>
+
+      <div id="restart-row" hidden>
+        <button class="btn" id="btn-restart" type="button">Перезапустить пульт</button>
+        <div class="hint">нужно после смены <code>port</code> или <code>host</code>: юнит
+          читает конфиг только при старте. Движки при этом не трогаются.</div>
+      </div>
+
+      <div id="check-result" class="notes" hidden></div>
+
+      <div class="actions">
+        <button class="btn" id="btn-check" type="button">Проверить</button>
+        <button class="btn primary" id="btn-save" type="button">Сохранить</button>
+        <button class="btn" id="btn-revert" type="button">Отменить правки</button>
+      </div>
+
+      <div id="msg" class="msg" hidden></div>
+      <div class="hint" id="regen-hint" hidden>
+        правка <code>start</code>/<code>stop</code> применится после пересоздания юнита:
+        <code>install.sh --regen-units</code>
+      </div>
+    </section>
+
+  </div>
+
+</div>
+<script src="/static/settings.js"></script>
+</body>
+</html>

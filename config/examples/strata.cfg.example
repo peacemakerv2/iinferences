@@ -1,0 +1,18 @@
+# Шаблон движка 4GB VRAM Strata (LLM, MoE 24-40B)
+# Скопируй в config/engines/strata.cfg и заполни path и start.
+#
+# Точное имя run-<model>.sh зависит от выбранной модели — смотри каталог установки.
+# Конфиг модели лежит рядом: strata-<model>.json, лог: strata-<model>.log.
+
+name            = 4GB VRAM Strata
+path            =
+repo            = https://github.com/RandoTeam/4gbVramStrata
+start           =
+stop            = ./stop-server.sh
+host            = 0.0.0.0
+port            = 8080
+health          = /health
+unit            = iinferences-strata
+autostart       = false
+exclusive       = true
+start_timeout   = 180
