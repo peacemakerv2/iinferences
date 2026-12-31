@@ -2,9 +2,13 @@
 # -*- coding: utf-8 -*-
 # =====================================================================
 # iinferences — менеджер (пульт) управления ИИ-инференс-движками
-# Версия файла: 0.8 · 2026-12-31 18:05
+# Версия файла: 0.9 · 2027-01-01 10:20
 #
 # Последние правки:
+#   0.9 · 2027-01-01 10:20 — автоопределение каталогов движков: --fill-paths
+#       берёт каталог из WorkingDirectory установленного юнита, а без юнита —
+#       единственный найденный по имени; при нескольких кандидатах путь не
+#       угадывает, а печатает их. Вызывается из install.sh.
 #   0.8 · 2026-12-31 18:05 — три критических дыры и шесть багов из сверки:
 #       пустой токен больше не открывает пульт (503, запись блока без
 #       токена запрещена); sudoers генерируется по фактическим именам
@@ -71,7 +75,11 @@
 #        python3 server.py --find-units
 #      эффект: по каждому движку — его unit из конфига, установлен ли он,
 #              и какие юниты в системе ссылаются на каталог движка
-#   9) запуск под systemd (юнит iinferences-manager.service):
+#   9) определить каталоги движков и вписать найденные:
+#        python3 server.py --fill-paths
+#      эффект: для движков с пустым path печатает найденный каталог и пишет его
+#              в конфиг; при нескольких кандидатах — только печатает список
+#  10) запуск под systemd (юнит iinferences-manager.service):
 #        ExecStart=/usr/bin/python3 /home/user/iinferences/server.py
 #      эффект: то же, что вариант 1, логи в journal
 # =====================================================================
@@ -564,6 +572,97 @@ def resolve_unit(engine):
     if len(found) == 1:
         return found[0], "found"
     return unit, "config"
+
+
+SEARCH_ROOTS = (Path("/home"), Path("/opt"), Path("/srv"), Path("/usr/local"))
+SEARCH_DEPTH = 4
+
+
+def working_directory_of(unit_path):
+    """WorkingDirectory из файла юнита."""
+    try:
+        text = unit_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        if line.strip().startswith("WorkingDirectory="):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
+def unit_directories(engine_id):
+    """Каталоги из установленных юнитов, имя которых относится к движку.
+
+    Ищем по имени юнита, а не по каталогу движка: каталога в конфиге может
+    и не быть — это как раз тот случай, когда путь надо определить.
+    """
+    needle = engine_id.lower()
+    found = set()
+    for directory in UNIT_SEARCH_DIRS:
+        if not directory.is_dir():
+            continue
+        for unit in sorted(directory.glob("*.service")):
+            if needle not in unit.stem.lower():
+                continue
+            workdir = working_directory_of(unit)
+            if workdir and Path(workdir).is_dir() and needle in workdir.lower():
+                found.add(workdir)
+    return sorted(found)
+
+
+def search_engine_dirs(engine_id):
+    """Каталоги, в пути которых встречается id движка. Только чтение."""
+    needle = engine_id.lower()
+    found = set()
+    for root in SEARCH_ROOTS:
+        if not root.is_dir():
+            continue
+        base = len(root.parts)
+        for current, dirs, _ in os.walk(root):
+            depth = len(Path(current).parts) - base
+            if depth > SEARCH_DEPTH:
+                dirs[:] = []
+                continue
+            # скрытые каталоги и node_modules — не установочные каталоги движков
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules"]
+            if needle in current.lower():
+                found.add(current)
+    return sorted(found)
+
+
+def detect_path(engine):
+    """Каталог движка, когда в конфиге он пуст.
+
+    Сначала берём WorkingDirectory установленного юнита — это точный путь.
+    Потом поиск по имени каталогов, и только единственный результат: при
+    нескольких кандидатах путь не угадываем, иначе пульт стартует не тот.
+    Возвращает (путь, источник, кандидаты).
+    """
+    engine_id = engine["id"]
+    candidates = unit_directories(engine_id)
+    if len(candidates) == 1:
+        return candidates[0], "unit", candidates
+    candidates = search_engine_dirs(engine_id)
+    if len(candidates) == 1:
+        return candidates[0], "search", candidates
+    return "", ("ambiguous" if candidates else "none"), candidates
+
+
+def set_block_key(path, key, value):
+    """Меняет значение одного ключа в cfg-файле, не трогая остальное."""
+    text = path.read_text(encoding="utf-8")
+    # [ \t] вместо \s: \s съедает перевод строки, и значение уезжает на следующую строку
+    pattern = re.compile(r"^([ \t]*" + re.escape(key) + r"[ \t]*=[ \t]*)(.*)$", re.MULTILINE)
+    if pattern.search(text):
+        def replace(match):
+            prefix = match.group(1)
+            if not prefix.endswith((" ", "\t")):
+                prefix += " "
+            return prefix + value
+        text = pattern.sub(replace, text, count=1)
+    else:
+        text = text.rstrip("\n") + "\n%s = %s\n" % (key, value)
+    path.write_text(text, encoding="utf-8")
 
 
 def current_user():
@@ -1146,6 +1245,8 @@ def main():
                         help="напечатать юнит движка с id, ничего не пиша на диск")
     parser.add_argument("--find-units", action="store_true",
                         help="найти существующие юниты, стартующие каталоги движков")
+    parser.add_argument("--fill-paths", action="store_true",
+                        help="определить каталоги движков с пустым path и вписать единственные найденные")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="iinferences: %(message)s", stream=sys.stderr)
@@ -1190,6 +1291,33 @@ def main():
                 print("  используем: %s" % resolved)
             else:
                 print("  юнит не определён — запуск командой start")
+        return 0
+
+    if args.fill_paths:
+        engines = load_engines()
+        if not engines:
+            print("в %s нет ни одного *.cfg" % ENGINES_DIR)
+            return 1
+        written = 0
+        for engine in engines:
+            engine_id = engine["id"]
+            current = engine["params"].get("path", "")
+            if current:
+                print("[%s] путь уже задан: %s" % (engine_id, current))
+                continue
+            path, source, candidates = detect_path(engine)
+            if path:
+                set_block_key(ENGINES_DIR / (engine_id + ".cfg"), "path", path)
+                written += 1
+                print("[%s] каталог определён (%s): %s — записан в конфиг"
+                      % (engine_id, "из юнита" if source == "unit" else "поиск по имени", path))
+            elif source == "ambiguous":
+                print("[%s] каталог не определён — кандидатов несколько, впиши path вручную:" % engine_id)
+                for candidate in candidates:
+                    print("    %s" % candidate)
+            else:
+                print("[%s] каталог не найден — впиши path вручную" % engine_id)
+        print("записано путей: %d" % written)
         return 0
 
     if args.print_unit:

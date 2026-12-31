@@ -2,9 +2,12 @@
 # -*- coding: utf-8 -*-
 # =====================================================================
 # iinferences — тесты генерации systemd-юнитов и sudoers
-# Версия файла: 1.2 · 2026-12-31 18:05
+# Версия файла: 1.3 · 2027-01-01 10:20
 #
 # Последние правки:
+#   1.3 · 2027-01-01 10:20 — проверки определения каталога движка: юнит даёт
+#       точный путь, поиск по имени берёт только единственный результат,
+#       чужой юнит не учитывается, set_block_key не трогает остальные строки.
 #   1.2 · 2026-12-31 18:05 — sudoers по фактическим именам юнитов (чужой
 #       strata.service без wildcard), User= у юнита движка, пропуск юнита
 #       без path/start, кавычки в ExecStart, Conflicts только по exclusive.
@@ -30,7 +33,9 @@
 # =====================================================================
 
 import shlex
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -171,6 +176,148 @@ def with_stub(installed, found_by_path):
 
 def restore(stub):
     server.unit_installed, server.find_units_for = stub
+
+
+TREE_ROOT = None
+
+
+def with_tree(units, layout):
+    """Временное дерево юнитов и каталогов вместо путей реального хоста.
+
+    В телах юнитов можно писать {root} — подставится корень дерева.
+    Возвращает (оригиналы функций, корень дерева).
+    """
+    global TREE_ROOT
+    root = Path(tempfile.mkdtemp(prefix="iinferences-tree-"))
+    TREE_ROOT = root
+    unit_dir = root / "units"
+    unit_dir.mkdir()
+    for name, body in units.items():
+        (unit_dir / (name + ".service")).write_text(body.replace("{root}", str(root)),
+                                                   encoding="utf-8")
+    for directory in layout:
+        (root / directory).mkdir(parents=True, exist_ok=True)
+    original = (server.SEARCH_ROOTS, server.UNIT_SEARCH_DIRS,
+                server.unit_installed, server.find_units_for)
+    server.SEARCH_ROOTS = (root / "home", root / "opt")
+    server.UNIT_SEARCH_DIRS = (unit_dir,)
+    server.unit_installed = lambda unit: (unit_dir / (unit + ".service")).is_file()
+    server.find_units_for = lambda path: []
+    return original, root
+
+
+def restore_tree(stub):
+    (server.SEARCH_ROOTS, server.UNIT_SEARCH_DIRS,
+     server.unit_installed, server.find_units_for) = stub
+    if TREE_ROOT is not None:
+        shutil.rmtree(TREE_ROOT, ignore_errors=True)
+
+
+def cfg_file(text):
+    root = Path(tempfile.mkdtemp(prefix="iinferences-cfg-"))
+    path = root / "engine.cfg"
+    path.write_text(text, encoding="utf-8")
+    return path, root
+
+
+@case("unit_directories_reads_working_directory")
+def _():
+    stub, root = with_tree({"strata": "[Service]\nWorkingDirectory={root}/home/user/Strata\n"},
+                           ["home/user/Strata"])
+    try:
+        assert server.unit_directories("strata") == [str(root) + "/home/user/Strata"]
+    finally:
+        restore_tree(stub)
+
+
+@case("unit_directories_ignores_foreign_unit")
+def _():
+    stub, root = with_tree({"nginx": "[Service]\nWorkingDirectory={root}/home/user/Strata\n"},
+                           ["home/user/Strata"])
+    try:
+        assert server.unit_directories("strata") == [], "чужой юнит не должен учитываться"
+    finally:
+        restore_tree(stub)
+
+
+@case("detect_path_prefers_unit_directory")
+def _():
+    stub, root = with_tree({"strata": "[Service]\nWorkingDirectory={root}/home/user/Strata\n"},
+                           ["home/user/Strata"])
+    try:
+        path, source, _ = server.detect_path(engine("strata", path="", unit=""))
+        assert path == str(root) + "/home/user/Strata", path
+        assert source == "unit", source
+    finally:
+        restore_tree(stub)
+
+
+@case("detect_path_unit_wins_over_ambiguous_search")
+def _():
+    """Юнит даёт точный путь, даже когда поиск по имени находит несколько."""
+    stub, root = with_tree({"strata": "[Service]\nWorkingDirectory={root}/home/user/Strata\n"},
+                           ["home/user/Strata", "home/user/strata-data"])
+    try:
+        path, source, _ = server.detect_path(engine("strata", path="", unit=""))
+        assert path == str(root) + "/home/user/Strata", path
+        assert source == "unit", source
+    finally:
+        restore_tree(stub)
+
+
+@case("detect_path_falls_back_to_unique_search")
+def _():
+    stub, _ = with_tree({}, ["home/user/SwarmUI"])
+    try:
+        path, source, _ = server.detect_path(engine("swarmui", path="", unit=""))
+        assert path.endswith("SwarmUI"), path
+        assert source == "search", source
+    finally:
+        restore_tree(stub)
+
+
+@case("detect_path_refuses_ambiguous_search")
+def _():
+    stub, _ = with_tree({}, ["home/user/Strata", "home/user/strata-data"])
+    try:
+        path, source, candidates = server.detect_path(engine("strata", path="", unit=""))
+        assert path == "", path
+        assert source == "ambiguous", source
+        assert len(candidates) == 2, candidates
+    finally:
+        restore_tree(stub)
+
+
+@case("detect_path_reports_nothing_found")
+def _():
+    stub, _ = with_tree({}, ["home/user/other"])
+    try:
+        _, source, _ = server.detect_path(engine("strata", path="", unit=""))
+        assert source == "none", source
+    finally:
+        restore_tree(stub)
+
+
+@case("set_block_key_replaces_existing_key")
+def _():
+    path, root = cfg_file("name = Тест\npath            =\nport = 8080\n")
+    try:
+        server.set_block_key(path, "path", "/home/user/Strata")
+        text = path.read_text(encoding="utf-8")
+        assert "path            = /home/user/Strata" in text, text
+        assert "port = 8080" in text, text
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+@case("set_block_key_appends_missing_key")
+def _():
+    path, root = cfg_file("name = Тест\n")
+    try:
+        server.set_block_key(path, "path", "/home/user/Strata")
+        assert "path = /home/user/Strata" in path.read_text(encoding="utf-8")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 @case("resolve_unit_prefers_installed_config")
