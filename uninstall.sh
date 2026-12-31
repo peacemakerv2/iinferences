@@ -1,26 +1,30 @@
 #!/usr/bin/env bash
 # =====================================================================
 # iinferences — снятие пульта с Ubuntu
-# Версия файла: 1.1 · 2027-01-01 01:51
+# Версия файла: 2.0 · 2027-01-01 02:09
 #
 # Последние правки:
+#   2.0 · 2027-01-01 02:09 — снимает пульт из ТОГО каталога, где лежит скрипт
+#       (раньше всегда трогал ~/iinferences). Юниты берутся не только по
+#       iinferences-*, но и из systemd/ — иначе юнит, собранный под чужим
+#       именем, оставался бы включённым после снятия.
 #   1.1 · 2027-01-01 01:51 — исправлена опечатка «юнат» → «юнит».
 #   1.0 · 2026-12-31 15:00 — первый вариант: остановка и отключение
 #       юнитов, удаление юнитов и sudoers, удаление каталога проекта.
 #
-# Что делает: убирает пульт. Данные движков и модели НЕ трогает.
+# Что делает: убирает пульт из своего каталога. Данные движков и модели НЕ трогает.
 #
 # Запуск (все варианты):
-#   1) полное снятие:
-#        bash uninstall.sh
+#   1) полное снятие (из каталога, где стоит пульт):
+#        cd ~/iinferences && bash uninstall.sh
 #      эффект: остановит и отключит юниты, удалит юниты и sudoers,
-#              удалит ~/iinferences; спросит подтверждение
+#              удалит каталог проекта вместе с git-клоном; спросит подтверждение
 #   2) без подтверждения:
 #        bash uninstall.sh --yes
 #      эффект: то же, но без вопроса
 #   3) только юниты и sudoers, каталог проекта оставить:
 #        bash uninstall.sh --keep-files
-#      эффект: юниты и sudoers удалены, ~/iinferences остаётся
+#      эффект: юниты и sudoers удалены, каталог проекта остаётся
 #   4) справка:
 #        bash uninstall.sh --help
 # =====================================================================
@@ -28,7 +32,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARGET="$HOME/iinferences"
+# Снимаем тот каталог, где лежит скрипт — он и есть установленный.
+TARGET="$SCRIPT_DIR"
 MANAGER_UNIT="iinferences-manager"
 SUDOERS_FILE="/etc/sudoers.d/iinferences"
 
@@ -40,7 +45,9 @@ for arg in "$@"; do
     --yes|-y)       ASSUME_YES=yes ;;
     --keep-files)   KEEP_FILES=yes ;;
     --help|-h)
-      sed -n '3,24p' "${BASH_SOURCE[0]}"
+      # печатаем шапку до закрывающей разделительной строки — не сломается,
+      # когда шапка вырастет
+      awk 'FNR==1{next} /^# ={5,}/{if(seen)exit; seen=1; next} {print}' "${BASH_SOURCE[0]}"
       exit 0 ;;
     *)
       echo "неизвестный аргумент: $arg (см. --help)" >&2
@@ -51,23 +58,32 @@ done
 say() { printf '\n==> %s\n' "$1"; }
 
 if [ "$ASSUME_YES" != yes ]; then
-  read -r -p "Снять iinferences? Юниты и sudoers будут удалены, данные движков не пострадают [y/N] " reply
+  echo "Снять пульт iinferences из $TARGET ?"
+  echo "Юниты и sudoers будут удалены, каталог $TARGET — вместе с git-клоном."
+  echo "Данные и модели движков не пострадают."
+  read -r -p "Продолжить [y/N] " reply
   case "$reply" in
     [yY]|[yY][eE][sS]) ;;
     *) echo "отменено"; exit 0 ;;
   esac
 fi
 
+# Юниты берём и по iinferences-*, и из systemd/ проекта: юнит движка может
+# быть собран под чужим именем (например strata), и он остался бы включённым.
 say "Остановка и отключение юнитов"
-for unit in /etc/systemd/system/iinferences-*.service; do
-  [ -e "$unit" ] || continue
-  name="$(basename "$unit" .service)"
+names=("$MANAGER_UNIT")
+for unit_file in "$TARGET"/systemd/*.service; do
+  [ -e "$unit_file" ] || continue
+  names+=("$(basename "$unit_file" .service)")
+done
+for name in $(printf '%s\n' "${names[@]}" | awk '!seen[$0]++'); do
+  [ -e "/etc/systemd/system/$name.service" ] || continue
   sudo systemctl disable --now "$name" 2>/dev/null || true
-  echo "остановлен и отключён: $name"
+  sudo rm -f "/etc/systemd/system/$name.service"
+  echo "удалён юнит: $name"
 done
 
-say "Удаление юнитов и sudoers"
-sudo rm -f /etc/systemd/system/iinferences-*.service
+say "Удаление sudoers"
 [ -e "$SUDOERS_FILE" ] && sudo rm -f "$SUDOERS_FILE" && echo "удалён $SUDOERS_FILE"
 sudo systemctl daemon-reload
 

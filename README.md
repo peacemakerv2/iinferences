@@ -40,17 +40,17 @@ IP `192.168.1.72`. Пульт ставится в домашний катало�
 
 ## Установка
 
-Подробная инструкция — [docs/install-ubuntu.md](docs/install-ubuntu.md). Коротко:
+Каталог один: `~/iinferences` — и git-клон, и установленный пульт.
 
 ```bash
-# на хосте, из каталога с проектом
-bash install.sh --check-only   # проверить окружение, ничего не менять
-bash install.sh                # установка
+git clone https://github.com/peacemakerv2/iinferences.git ~/iinferences
+cd ~/iinferences
+bash install.sh
 ```
 
-Установка кладёт проект в `~/iinferences`, создаёт конфиги из шаблонов, генерирует токен,
-определяет каталоги движков, проверяет конфиги, ставит юниты в `/etc/systemd/system/`,
-файл `/etc/sudoers.d/iinferences` и поднимает `iinferences-manager`. Движки в автозапуск
+Установка создаёт конфиги из шаблонов, генерирует токен и `public_host`, определяет
+каталоги движков, проверяет конфиги, ставит юниты в `/etc/systemd/system/`, файл
+`/etc/sudoers.d/iinferences` и поднимает `iinferences-manager`. Движки в автозапуск
 не ставятся — это галочка на странице пульта.
 
 Снятие:
@@ -111,13 +111,13 @@ cd ~/iinferences && bash install.sh --regen-units --force
 ## Обновление
 
 ```bash
-cd ~/iinferences-src     # git-репозиторий, а ~/iinferences — развёрнутая копия
-git pull
-bash install.sh --regen-units
+cd ~/iinferences
+bash update.sh
 ```
 
-Конфиги в `config/` не перезаписываются — только добавляются недостающие шаблоны.
-Установленные юниты не перезаписываются; если обновление меняет их, нужно `--force`.
+`update.sh` забирает свежие файлы из git и переустанавливает пульт. Конфиги
+в `config/` не перезаписываются. Установленные юниты не перезаписываются;
+если обновление меняет их, нужно `bash update.sh --force`.
 Подробно — [docs/install-ubuntu.md](docs/install-ubuntu.md), раздел 9.
 
 ## Структура
@@ -133,7 +133,9 @@ config/manager.cfg           настройки пульта (токен, в р�
 config/engines/<id>.cfg      настройки движка (текстовый блок)
 config/examples/*.cfg.example шаблоны без реальных путей
 systemd/                     генерируемые юниты и образ sudoers
-install.sh, uninstall.sh     установка и снятие
+install.sh                   установка
+update.sh                    обновление из git и переустановка
+uninstall.sh                 снятие
 docs/                        инструкция, разведка хоста, скриншоты
 tests/                       проверки парсера и генерации юнитов
 ```

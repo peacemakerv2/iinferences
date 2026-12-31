@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
 # =====================================================================
 # iinferences — установка пульта на Ubuntu по SSH
-# Версия файла: 1.6 · 2027-01-01 01:51
+# Версия файла: 2.1 · 2027-01-01 02:20
 #
 # Последние правки:
+#   2.1 · 2027-01-01 02:20 — переустановка при работающем пульте: порт занят
+#       нашим же юнитом, и раньше проверка порта роняла --regen-units. sudoers
+#       теперь ставится и в --regen-units — имена юнитов могли измениться.
+#   2.0 · 2027-01-01 02:09 — ОДИН каталог: пульт ставится туда, где лежит
+#       install.sh, копирования проекта больше нет. Раньше клон в ~/iinferences-src
+#       копировался в ~/iinferences — два каталога путали (токен искали не там)
+#       и само копирование падало на .git. Токен и public_host пишутся через
+#       set_cfg_key: если строки в конфиге нет, ключ дописывается, и результат
+#       проверяется — раньше при пустом manager.cfg печать «токен записан»
+#       была ложной, а в итоге оставался пустой.
 #   1.6 · 2027-01-01 01:51 — исправлена опечатка «юнат» → «юнит».
 #   1.5 · 2027-01-01 01:45 — копирование через tar с исключением .git и release/:
 #       cp -a тянул .git в ~/iinferences и падал на pack-файлах, обрывая установку
 #       до создания конфигов (токен при этом не создавался).
-#   1.4 · 2027-01-01 10:20 — каталоги движков определяются автоматически
+#   1.4 · 2027-01-01 01:05 — каталоги движков определяются автоматически
 #       (--fill-paths: из юнита или единственный найденный по имени), а проверка
 #       конфигов выполняется самой установкой — гонять --check-only вручную не нужно.
 #   1.3 · 2026-12-31 18:05 — public_host больше не остаётся пустым: берётся
@@ -24,22 +34,23 @@
 #   1.0 · 2026-12-31 15:00 — первый вариант: проверки, копирование в
 #       ~/iinferences, конфиги из шаблонов, юниты, sudoers, запуск пульта.
 #
-# Что делает: ставит пульт в домашний каталог пользователя, создаёт
-# юниты systemd и точечный файл sudoers, поднимает пульт. Данные и
-# модели движков не трогает. Если юнит для движка уже есть — берёт его.
+# Что делает: ставит пульт в ЭТОТ каталог (тот, где лежит скрипт), создаёт
+# юниты systemd и точечный файл sudoers, поднимает пульт. Данные и модели
+# движков не трогает. Если юнит для движка уже есть — берёт его.
+# Клонировать надо сразу туда, где хочешь поставить:
+#   git clone <repo> ~/iinferences && cd ~/iinferences && bash install.sh
 # Окружение и конфиги проверяются самой установкой; --check-only нужен
 # только чтобы увидеть проблемы, ничего не меняя.
 #
 # Запуск (все варианты):
-#   1) полная установка:
-#        bash install.sh
-#      эффект: проверит окружение, найдёт существующие юниты, скопирует
-#              проект в ~/iinferences, создаст конфиги из шаблонов,
-#              сгенерирует токен, поставит юниты и sudoers, поднимет
-#              iinferences-manager
+#   1) полная установка (из каталога, где ставишь):
+#        cd ~/iinferences && bash install.sh
+#      эффект: проверит окружение, создаст конфиги из шаблонов, сгенерирует
+#              токен и public_host, определит каталоги движков, поставит
+#              юниты и sudoers, поднимет iinferences-manager
 #   2) пересобрать юниты после правки конфигов:
 #        bash install.sh --regen-units
-#      эффект: пересоберёт юниты из config/*.cfg, daemon-reload,
+#      эффект: пересоберёт юниты и sudoers из config/*.cfg, daemon-reload,
 #              перезапустит пульт; конфиги не трогает
 #   3) перезаписать существующие юниты:
 #        bash install.sh --regen-units --force
@@ -58,7 +69,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARGET="$HOME/iinferences"
+# Пульт ставится в тот каталог, где лежит скрипт: один каталог, без копии.
+TARGET="$SCRIPT_DIR"
 MANAGER_UNIT="iinferences-manager"
 SUDOERS_FILE="/etc/sudoers.d/iinferences"
 
@@ -74,7 +86,9 @@ for arg in "$@"; do
     --check-only)  CHECK_ONLY=yes ;;
     --force)       FORCE=yes ;;
     --help|-h)
-      sed -n '3,39p' "${BASH_SOURCE[0]}"
+      # печатаем шапку до закрывающей разделительной строки — не сломается,
+      # когда шапка вырастет
+      awk 'FNR==1{next} /^# ={5,}/{if(seen)exit; seen=1; next} {print}' "${BASH_SOURCE[0]}"
       exit 0 ;;
     *)
       echo "неизвестный аргумент: $arg (см. --help)" >&2
@@ -104,8 +118,15 @@ MANAGER_PORT="$(grep -E '^[[:space:]]*port[[:space:]]*=' "$SCRIPT_DIR/config/man
 MANAGER_PORT="${MANAGER_PORT:-7800}"
 if (exec 3<>"/dev/tcp/127.0.0.1/$MANAGER_PORT") 2>/dev/null; then
   exec 3<&- 3>&-
-  echo "порт $MANAGER_PORT занят — пульт на нём не встанет"
-  [ "$CHECK_ONLY" = yes ] || die "освободи порт $MANAGER_PORT или поменяй port в config/manager.cfg"
+  # Занят нашим же пультом — при --regen-units это норма: мы его и перезапускаем.
+  # Иначе порт держит сторонний процесс, и пульт на нём не встанет.
+  if systemctl is-active --quiet "$MANAGER_UNIT" 2>/dev/null; then
+    echo "порт $MANAGER_PORT занят нашим пультом — при --regen-units это нормально"
+  elif [ "$CHECK_ONLY" = yes ]; then
+    echo "порт $MANAGER_PORT занят — пульт на нём не встанет"
+  else
+    die "освободи порт $MANAGER_PORT или поменяй port в config/manager.cfg"
+  fi
 else
   echo "порт $MANAGER_PORT свободен"
 fi
@@ -124,24 +145,6 @@ done
 if [ "$CHECK_ONLY" = yes ]; then
   say "Проверка завершена, ничего не изменено"
   exit 0
-fi
-
-# ---------------------------------------------------------------- копирование
-if [ "$SCRIPT_DIR" != "$TARGET" ]; then
-  say "Копирование проекта в $TARGET"
-  mkdir -p "$TARGET"
-  # .git и release/ не копируем: ~/iinferences — развёрнутая копия, обновление
-  # идёт из ~/iinferences-src. cp -a тянул .git и падал на pack-файлах, из-за
-  # чего set -e обрывал установку ещё до создания конфигов.
-  ( cd "$SCRIPT_DIR" && tar cf - --exclude='./.git' --exclude='./release' . ) \
-    | ( cd "$TARGET" && tar xf - )
-  rm -rf "$TARGET/__pycache__" "$TARGET/tests/_tmp"
-  if [ -e "$TARGET/.git" ]; then
-    echo "внимание: в $TARGET остался .git от прежней установки;"
-    echo "         убрать: rm -rf $TARGET/.git"
-  fi
-else
-  echo "проект уже в $TARGET"
 fi
 
 # ---------------------------------------------------------------- конфиги
@@ -164,23 +167,44 @@ for example in "$TARGET"/config/examples/*.cfg.example; do
 done
 
 MANAGER_CFG="$TARGET/config/manager.cfg"
-if grep -qE '^[[:space:]]*token[[:space:]]*=[[:space:]]*..*$' "$MANAGER_CFG"; then
+
+# set_cfg_key файл ключ значение — меняет существующую строку или дописывает ключ.
+# Нужен потому, что строки в конфиге может не быть вовсе (пустой или чужой файл),
+# а sed по несуществующей строке делает ничего и молчит.
+set_cfg_key() {
+  local file="$1" key="$2" value="$3"
+  if grep -qE "^[[:space:]]*${key}[[:space:]]*=" "$file"; then
+    sed -i "s/^\([[:space:]]*${key}[[:space:]]*=[[:space:]]*\).*/\1${value}/" "$file"
+  else
+    printf '%s = %s\n' "$key" "$value" >> "$file"
+  fi
+}
+
+# cfg_value файл ключ — текущее значение ключа, пусто если строки нет
+cfg_value() {
+  grep -E "^[[:space:]]*$1[[:space:]]*=" "$2" | head -1 | sed 's/^[^=]*=[[:space:]]*//' || true
+}
+
+if [ -n "$(cfg_value token "$MANAGER_CFG")" ]; then
   echo "токен уже задан"
 else
   TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
-  sed -i "s/^\([[:space:]]*token[[:space:]]*=[[:space:]]*\).*/\1$TOKEN/" "$MANAGER_CFG"
+  set_cfg_key "$MANAGER_CFG" token "$TOKEN"
+  # без проверки молчим не имеем права: пустой токен означает неработающий пульт
+  [ -n "$(cfg_value token "$MANAGER_CFG")" ] \
+    || die "не удалось записать токен в ${MANAGER_CFG#"$TARGET"/}"
   echo "токен сгенерирован и записан в config/manager.cfg"
 fi
 
 # public_host нужен для ссылки «Открыть»: без него она ведёт на 127.0.0.1
 # и с других машин не работает. Берём адрес интерфейса с маршрутом по умолчанию,
 # а не первый из hostname -I — там раньше docker-бриджи.
-if grep -qE '^[[:space:]]*public_host[[:space:]]*=[[:space:]]*$' "$MANAGER_CFG"; then
+if [ -z "$(cfg_value public_host "$MANAGER_CFG")" ]; then
   HOST_IP="$(ip -4 -o route get 1.1.1.1 2>/dev/null \
     | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1 || true)"
   HOST_IP="${HOST_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
   if [ -n "$HOST_IP" ]; then
-    sed -i "s/^\([[:space:]]*public_host[[:space:]]*=[[:space:]]*\).*/\1$HOST_IP/" "$MANAGER_CFG"
+    set_cfg_key "$MANAGER_CFG" public_host "$HOST_IP"
     echo "public_host заполнен: $HOST_IP"
   else
     echo "внимание: адрес хоста не определён — public_host остался пустым," >&2
@@ -224,18 +248,11 @@ install_units() {
   fi
 }
 
-if [ "$REGEN_ONLY" = yes ]; then
-  install_units
-  sudo systemctl daemon-reload
-  sudo systemctl restart "$MANAGER_UNIT"
-  say "Юниты пересобраны, пульт перезапущен"
-  exit 0
-fi
-
 install_units
-sudo systemctl daemon-reload
 
 # ---------------------------------------------------------------- sudoers
+# Нужен и при --regen-units: имена юнитов могут измениться (новый движок,
+# переиспользованный юнит с чужим именем), и старый файл их не накроет.
 if [ "$WITH_SUDOERS" = yes ]; then
   say "sudoers"
   tmp="$(mktemp)"
@@ -252,6 +269,14 @@ else
   echo "sudoers пропущен (--no-sudoers)"
 fi
 
+sudo systemctl daemon-reload
+
+if [ "$REGEN_ONLY" = yes ]; then
+  sudo systemctl restart "$MANAGER_UNIT"
+  say "Юниты и sudoers пересобраны, пульт перезапущен"
+  exit 0
+fi
+
 # ---------------------------------------------------------------- запуск
 say "Запуск пульта"
 sudo systemctl enable --now "$MANAGER_UNIT"
@@ -262,8 +287,8 @@ systemctl is-active --quiet "$MANAGER_UNIT" \
 
 # ---------------------------------------------------------------- итог
 say "Готово"
-PUBLIC_HOST="$(grep -E '^[[:space:]]*public_host[[:space:]]*=' "$MANAGER_CFG" | head -1 | sed 's/^[^=]*=[[:space:]]*//' || true)"
-TOKEN_VALUE="$(grep -E '^[[:space:]]*token[[:space:]]*=' "$MANAGER_CFG" | head -1 | sed 's/^[^=]*=[[:space:]]*//' || true)"
+PUBLIC_HOST="$(cfg_value public_host "$MANAGER_CFG")"
+TOKEN_VALUE="$(cfg_value token "$MANAGER_CFG")"
 
 echo "пульт:      http://${PUBLIC_HOST:-127.0.0.1}:$MANAGER_PORT"
 echo "настройки:  http://${PUBLIC_HOST:-127.0.0.1}:$MANAGER_PORT/settings"

@@ -60,24 +60,24 @@
 
 ## 1. Перенос проекта на хост
 
-Вариант A — через git (когда репозиторий запушен):
+**Каталог один.** Пульт ставится туда, где лежит `install.sh`, поэтому клонировать
+надо сразу в целевой каталог:
 
 ```bash
-git clone https://github.com/peacemakerv2/iinferences.git ~/iinferences-src
+git clone https://github.com/peacemakerv2/iinferences.git ~/iinferences
+cd ~/iinferences
 ```
 
 Вариант B — scp с Windows-машины, из каталога `iinferences`:
 
 ```bash
-scp -r iinferences_reworked/* LOQ@192.168.1.72:~/iinferences-src/
+ssh scat-learning@192.168.1.72 'mkdir -p ~/iinferences'
+scp -r iinferences_reworked/* scat-learning@192.168.1.72:~/iinferences/
 ```
 
-Дальше все команды — **на хосте** по SSH:
-
-```bash
-ssh LOQ@192.168.1.72
-cd ~/iinferences-src
-```
+Отдельного каталога для исходников больше нет: `~/iinferences` и есть и клон,
+и установленный пульт. Конфиги (`config/manager.cfg`, `config/engines/*.cfg`)
+в git не попадают, поэтому `git pull` их не тронет.
 
 ---
 
@@ -118,7 +118,7 @@ bash docs/host-recon.sh > host-facts.txt
 Посмотреть, что найдено, не меняя ничего:
 
 ```bash
-cd ~/iinferences-src && python3 server.py --fill-paths
+cd ~/iinferences && python3 server.py --fill-paths
 ```
 
 **`start` автоматически не определяется** — это команда запуска от автора движка,
@@ -163,29 +163,32 @@ python3 server.py --check
 
 ## 4. Установка
 
-Проверки установщик делает сам — отдельно их гонять не нужно:
+Из каталога, где ставишь (`~/iinferences`):
 
 ```bash
+cd ~/iinferences
 bash install.sh
 ```
+
+Проверки установщик делает сам — отдельно их гонять не нужно.
 
 Что произойдёт:
 
 1. Проверит окружение: Python 3.10+, `systemctl`, свободный порт 7800. При проблеме
    остановится **до** каких-либо изменений на хосте.
-2. Скопирует проект в `~/iinferences`.
-3. Создаст `config/manager.cfg` и `config/engines/*.cfg` из шаблонов, **если их ещё нет**.
+2. Создаст `config/manager.cfg` и `config/engines/*.cfg` из шаблонов, **если их ещё нет**.
    Существующие конфиги не перезаписывает.
-4. Сгенерирует токен и заполнит `public_host` адресом хоста в `config/manager.cfg`.
-   Токен пишется в `~/iinferences/config/manager.cfg`, а не в каталог, откуда ставил.
-5. Определить каталоги движков (раздел 3) и впишет единственные найденные.
-6. Проверит конфиги (`server.py --check`) и напечатает ошибки и предупреждения.
-7. Пересоберёт юниты из конфигов и поставит их в `/etc/systemd/system/`.
-8. Поставит `/etc/sudoers.d/iinferences` — только `systemctl start|stop|restart|enable|disable|is-active|status`
+3. Сгенерирует токен и заполнит `public_host` адресом хоста в `config/manager.cfg`.
+   Если строки в конфиге нет — допишет ключ; результат проверяется, при неудаче
+   установка остановится с ошибкой, а не промолчит.
+4. Определить каталоги движков (раздел 3) и впишет единственные найденные.
+5. Проверит конфиги (`server.py --check`) и напечатает ошибки и предупреждения.
+6. Пересоберёт юниты из конфигов и поставит их в `/etc/systemd/system/`.
+7. Поставит `/etc/sudoers.d/iinferences` — только `systemctl start|stop|restart|enable|disable|is-active|status`
    и только те юниты, которые реально используются (пульт и движки), перечисленно.
    Файл проверяется `visudo -c` **до** записи.
-9. Включит и поднимет `iinferences-manager`.
-10. Впечатает URL пульта, токен и список движков.
+8. Включит и поднимет `iinferences-manager`.
+9. Впечатает URL пульта, токен и список движков.
 
 Хочешь сначала посмотреть проблемы, ничего не меняя:
 
@@ -299,25 +302,25 @@ bash install.sh --regen-units
 
 ## 9. Обновление
 
-Обновление идёт из исходного каталога: `~/iinferences` — развёрнутая копия,
-а git-репозиторий лежит в `~/iinferences-src`.
+Каталог один, поэтому обновляться можно прямо в нём:
 
 ```bash
-cd ~/iinferences-src
-git pull
-bash install.sh --regen-units
+cd ~/iinferences
+bash update.sh
 ```
 
-Что произойдёт: свежие файлы скопируются в `~/iinferences`, юниты пересоберутся,
-**установленные юниты не перезаписываются**, `daemon-reload`, пульт перезапустится.
-Конфиги в `config/` не трогаются — только добавляются недостающие шаблоны.
+Что делает `update.sh`: проверяет, что каталог — git-репозиторий и в нём нет
+незакоммиченных правок, делает `git pull`, затем переустанавливает пульт через
+`install.sh --regen-units`. **Установленные юниты не перезаписываются.**
 
-Если обновление меняет сами юниты (появился `User=`, `TimeoutStopSec`, поменялся
-`ExecStart`), установленный юнит останется старым. Перезаписать нужно явно:
+Конфиги в `config/` не трогаются — их в git нет.
+
+Если в обновлении меняются сами юниты (появился `User=`, `TimeoutStopSec`,
+поменялся `ExecStart`), установленный юнит останется старым. Перезаписать нужно явно:
 
 ```bash
-cd ~/iinferences-src
-bash install.sh --regen-units --force
+cd ~/iinferences
+bash update.sh --force
 ```
 
 **Осторожно:** `--force` перезаписывает и юнит, сделанный вручную (например
@@ -327,21 +330,29 @@ bash install.sh --regen-units --force
 systemctl cat strata.service
 ```
 
-Если ставил не через git (вариант B, scp), обнови так же: заново scp проект
-в `~/iinferences-src` и запусти `install.sh --regen-units` оттуда.
+Только забрать файлы, ничего не переустанавливая:
+
+```bash
+cd ~/iinferences
+bash update.sh --pull-only
+```
+
+Если ставил не через git (вариант B, scp), `update.sh` скажет, что обновить по git
+нельзя: заново scp проект в `~/iinferences` и запусти `install.sh` оттуда.
 
 ---
 
 ## 10. Снятие
 
 ```bash
-cd ~/iinferences-src
+cd ~/iinferences
 bash uninstall.sh
 ```
 
 Остановит и отключит юниты, удалит юниты и `/etc/sudoers.d/iinferences`,
-удалит `~/iinferences`. **Данные и модели движков не трогает** — хост
-работает как до установки, движки запускаются вручную из терминала.
+удалит каталог `~/iinferences` вместе с git-клоном. **Данные и модели движков
+не трогает** — хост работает как до установки, движки запускаются вручную
+из терминала.
 
 ```bash
 bash uninstall.sh --keep-files   # убрать юниты, каталог оставить

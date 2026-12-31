@@ -611,7 +611,12 @@ def unit_directories(engine_id):
 
 
 def search_engine_dirs(engine_id):
-    """Каталоги, в пути которых встречается id движка. Только чтение."""
+    """Каталоги, имя которых содержит id движка. Только чтение.
+
+    Сверяем имя, а не весь путь: иначе в кандидаты попадают все подкаталоги
+    движка (ComfyUI, venv, Models) — у SwarmUI их больше сотни, и путь
+    никогда не считается единственным.
+    """
     needle = engine_id.lower()
     found = set()
     for root in SEARCH_ROOTS:
@@ -625,7 +630,7 @@ def search_engine_dirs(engine_id):
                 continue
             # скрытые каталоги и node_modules — не установочные каталоги движков
             dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules"]
-            if needle in current.lower():
+            if needle in Path(current).name.lower():
                 found.add(current)
     return sorted(found)
 
