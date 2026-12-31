@@ -111,12 +111,14 @@ cd ~/iinferences && bash install.sh --regen-units --force
 ## Обновление
 
 ```bash
-cd ~/iinferences
+cd ~/iinferences-src     # git-репозиторий, а ~/iinferences — развёрнутая копия
 git pull
 bash install.sh --regen-units
 ```
 
 Конфиги в `config/` не перезаписываются — только добавляются недостающие шаблоны.
+Установленные юниты не перезаписываются; если обновление меняет их, нужно `--force`.
+Подробно — [docs/install-ubuntu.md](docs/install-ubuntu.md), раздел 9.
 
 ## Структура
 
@@ -132,7 +134,7 @@ config/engines/<id>.cfg      настройки движка (текстовый
 config/examples/*.cfg.example шаблоны без реальных путей
 systemd/                     генерируемые юниты и образ sudoers
 install.sh, uninstall.sh     установка и снятие
-docs/                        план, инструкция, разведка хоста
+docs/                        инструкция, разведка хоста, скриншоты
 tests/                       проверки парсера и генерации юнитов
 ```
 
