@@ -108,8 +108,10 @@ async function api(method, url, payload) {
   return data;
 }
 
+/* [^\S\n] вместо \s: пробелы не должны переползать на следующую строку,
+ * иначе «ключ =» с пустым значением захватывает путь со следующей строки. */
 function readKey(text, key) {
-  const match = text.match(new RegExp('^\\s*' + key + '\\s*=\\s*(.*)$', 'm'));
+  const match = text.match(new RegExp('^[^\\S\\n]*' + key + '[^\\S\\n]*=[^\\S\\n]*(.*)$', 'm'));
   return match ? match[1].trim() : '';
 }
 
@@ -351,12 +353,35 @@ function revert() {
 }
 
 /* Путь к файлу конфига живёт в блоке движка (ключ config_file), поэтому
- * пишется тем же PUT /api/engines/<id>, что и остальные правки блока. */
+ * пишется тем же PUT /api/engines/<id>, что и остальные правки блока.
+ * Строка config_file заменяется на месте, а отдельная строка с тем же путём
+ * (остаток старой ошибки) убирается — иначе путь уезжает на следующую строку. */
+function withConfigFile(text, path) {
+  const out = [];
+  let found = false;
+  text.split('\n').forEach((line) => {
+    const trimmed = line.trim();
+    if (/^config_file\s*=/.test(trimmed)) {
+      out.push('config_file = ' + path);
+      found = true;
+      return;
+    }
+    if (path && trimmed === path) return;
+    out.push(line);
+  });
+  if (!found) out.push('config_file = ' + path);
+  return out.join('\n');
+}
+
 async function saveConfigPath(id) {
   const engine = engines.find((e) => e.id === id);
-  if (!engine) return;
-  const typed = cfgDraft[id] === undefined ? readKey(engine.text, 'config_file') : cfgDraft[id];
-  const text = setKey(engine.text, 'config_file', typed.trim());
+  if (!engine) return false;
+  const typed = (cfgDraft[id] === undefined ? readKey(engine.text, 'config_file') : cfgDraft[id]).trim();
+  if (!typed) {
+    showMsg('впиши путь к файлу конфига движка', 'error');
+    return false;
+  }
+  const text = withConfigFile(engine.text, typed);
   await api('PUT', '/api/engines/' + id, { text });
   engine.text = text;
   delete cfgDraft[id];
@@ -364,12 +389,13 @@ async function saveConfigPath(id) {
     savedText = text;
     $('text').value = text;
   }
+  return true;
 }
 
 async function openConfig(id) {
   hideMsg();
   try {
-    await saveConfigPath(id);
+    if (!(await saveConfigPath(id))) return;
     const data = await api('GET', '/api/engine/' + id + '/config');
     const engine = engines.find((e) => e.id === id);
     cfgMode = { id, path: data.path };
@@ -395,7 +421,7 @@ async function saveConfig(id) {
   }
   hideMsg();
   try {
-    await saveConfigPath(id);
+    if (!(await saveConfigPath(id))) return;
     const data = await api('PUT', '/api/engine/' + id + '/config', { text: $('text').value });
     savedText = $('text').value;
     showMsg('файл сохранён: ' + (data.path || ''), 'ok');
@@ -524,7 +550,7 @@ async function restartManager() {
 }
 
 function setKey(text, key, value) {
-  const pattern = new RegExp('^(\\s*' + key + '\\s*=\\s*).*$', 'm');
+  const pattern = new RegExp('^([^\\S\\n]*' + key + '[^\\S\\n]*=[^\\S\\n]*).*$', 'm');
   if (pattern.test(text)) return text.replace(pattern, '$1' + value);
   return text.replace(/\n*$/, '') + '\n' + key + ' = ' + value + '\n';
 }
