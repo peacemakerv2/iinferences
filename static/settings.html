@@ -15,6 +15,7 @@
       <div class="sub">параметры движков и пульта — каждый в виде одного текстового блока</div>
     </div>
     <nav>
+      <button class="btn" id="btn-logs" type="button" aria-pressed="false">Логи</button>
       <a class="btn" href="/">← Пульт</a>
     </nav>
   </header>
@@ -88,7 +89,13 @@
 
   </div>
 
+  <section id="logs-window" class="logs" hidden>
+    <h2>Логи пульта</h2>
+    <pre id="logs-text"></pre>
+  </section>
+
 </div>
 <script src="/static/settings.js"></script>
+<script src="/static/logs.js"></script>
 </body>
 </html>

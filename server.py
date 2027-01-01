@@ -2,9 +2,13 @@
 # -*- coding: utf-8 -*-
 # =====================================================================
 # iinferences — менеджер (пульт) управления ИИ-инференс-движками
-# Версия файла: 0.9 · 2027-01-01 01:05
+# Версия файла: 0.10 · 2027-01-01 09:45
 #
 # Последние правки:
+#   0.10 · 2027-01-01 09:45 — два бага с хоста: поиск каталогов считал
+#       вложенное совпадение (SwarmUI/SwarmUITests внутри SwarmUI) отдельным
+#       кандидатом и путь SwarmUI не определял; кнопка «Логи» на обеих
+#       страницах — журнал пульта в окне снизу (GET /api/logs, 200 строк).
 #   0.9 · 2027-01-01 01:05 — автоопределение каталогов движков: --fill-paths
 #       берёт каталог из WorkingDirectory установленного юнита, а без юнита —
 #       единственный найденный по имени; при нескольких кандидатах путь не
@@ -99,6 +103,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlparse
@@ -143,6 +148,21 @@ ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 ENGINE_PATH_RE = re.compile(r"^/api/engines/([a-z0-9][a-z0-9_-]{0,63})$")
 ENGINE_ACTION_RE = re.compile(r"^/api/engine/([a-z0-9][a-z0-9_-]{0,63})/(start|stop|autostart)$")
 log = logging.getLogger("iinferences")
+
+LOG_BUFFER_LIMIT = 200
+LOG_BUFFER = deque(maxlen=LOG_BUFFER_LIMIT)
+
+
+class LogBufferHandler(logging.Handler):
+    """Копия журнала в памяти: окно «Логи» на страницах читает её через /api/logs."""
+
+    def emit(self, record):
+        LOG_BUFFER.append(self.format(record))
+
+
+_buffer_handler = LogBufferHandler()
+_buffer_handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", datefmt="%H:%M:%S"))
+log.addHandler(_buffer_handler)
 
 
 def check_text(text, kind):
@@ -615,7 +635,9 @@ def search_engine_dirs(engine_id):
 
     Сверяем имя, а не весь путь: иначе в кандидаты попадают все подкаталоги
     движка (ComfyUI, venv, Models) — у SwarmUI их больше сотни, и путь
-    никогда не считается единственным.
+    никогда не считается единственным. Вложенное совпадение (SwarmUI/SwarmUITests
+    внутри SwarmUI) — подкаталог установки, а не вторая установка: не считаем
+    его кандидатом, иначе путь никогда не считается единственным.
     """
     needle = engine_id.lower()
     found = set()
@@ -632,7 +654,12 @@ def search_engine_dirs(engine_id):
             dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules"]
             if needle in Path(current).name.lower():
                 found.add(current)
-    return sorted(found)
+    paths = sorted(found)
+    parts_of = {p: Path(p).parts for p in paths}
+    return [p for p in paths
+            if not any(q != p and len(parts_of[q]) < len(parts_of[p])
+                       and parts_of[q] == parts_of[p][:len(parts_of[q])]
+                       for q in paths)]
 
 
 def detect_path(engine):
@@ -1051,6 +1078,11 @@ class Handler(BaseHTTPRequestHandler):
             manager = load_manager()
             return self._json(200, {"ok": True, "text": manager["text"],
                                     "warnings": manager["warnings"], "errors": manager["errors"]})
+
+        if path == "/api/logs":
+            if not self._require_token():
+                return
+            return self._json(200, {"ok": True, "lines": list(LOG_BUFFER)})
 
         if path.startswith("/static/"):
             return self._static(path)

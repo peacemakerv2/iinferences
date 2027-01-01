@@ -167,3 +167,19 @@ code {
 }
 
 .ok-line { color: #9df0c4; }
+
+/* -- окно журнала пульта --------------------------------------------- */
+
+.logs { margin-top: 20px; }
+.logs h2 { margin-bottom: 8px; }
+
+.logs pre {
+  margin: 0; padding: 12px 14px; max-height: 320px; overflow: auto;
+  background: var(--bg); color: var(--muted);
+  border: 1px solid var(--line); border-radius: 10px;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 13px; line-height: 1.45;
+  white-space: pre-wrap; word-break: break-word;
+}
+
+.btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }

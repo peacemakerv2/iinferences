@@ -2,9 +2,11 @@
 # -*- coding: utf-8 -*-
 # =====================================================================
 # iinferences — тесты парсера и валидации блоков настроек
-# Версия файла: 1.1 · 2026-12-31 18:05
+# Версия файла: 1.2 · 2027-01-01 09:45
 #
 # Последние правки:
+#   1.2 · 2027-01-01 09:45 — проверка search_engine_dirs: вложенное совпадение
+#       (SwarmUI/SwarmUITests) не считается отдельным кандидатом.
 #   1.1 · 2026-12-31 18:05 — проверка, что блок пульта без token не проходит
 #       валидацию: пульт слушает 0.0.0.0, пустой токен открывает его локалке.
 #   1.0 · 2026-12-31 11:14 — первый вариант: разбор блока, неизвестный
@@ -126,6 +128,19 @@ def _():
 def _():
     data = server.read_block(Path("/нет/такого/файла.cfg"), "engine")
     assert data["read_error"], data
+
+
+@case("search_skips_nested_dirs")
+def _():
+    root = _TMPDIR / "roots"
+    (root / "scat" / "SwarmUI" / "SwarmUITests").mkdir(parents=True, exist_ok=True)
+    roots = server.SEARCH_ROOTS
+    server.SEARCH_ROOTS = (root,)
+    try:
+        found = server.search_engine_dirs("swarmui")
+    finally:
+        server.SEARCH_ROOTS = roots
+    assert found == [str(root / "scat" / "SwarmUI")], found
 
 
 _TMPDIR = Path(__file__).resolve().parent / "_tmp"
