@@ -4,9 +4,14 @@
 # Copyright (C) 2027 peacemakerv2
 # =====================================================================
 # iinferences — менеджер (пульт) управления ИИ-инференс-движками
-# Версия файла: 0.18 · 2027-01-01 15:22
+# Версия файла: 0.19 · 2027-01-01 21:11
 #
 # Последние правки:
+#   0.19 · 2027-01-01 21:11 — файл конфигурации самого движка правится из браузера:
+#       ключ config_file в блоке движка, GET и PUT /api/engine/<id>/config, действие
+#       restart у /api/engine/<id>/restart. На странице настроек у каждой карточки
+#       движка — путь к его файлу конфига, кнопки «править», «сохранить» и
+#       «перезапуск».
 #   0.18 · 2027-01-01 15:22 — GPL-3.0-or-later: SPDX-идентификатор и копирайт
 #       добавлены в шапку файла.
 #   0.17 · 2027-01-01 14:48 — /settings отдаётся без токена: в странице нет данных,
@@ -159,6 +164,7 @@ MANAGER_DEFAULTS = {
 ENGINE_DEFAULTS = {
     "name": "",
     "path": "",
+    "config_file": "",
     "repo": "",
     "start": "",
     "stop": "",
@@ -178,8 +184,10 @@ REQUIRED_KEYS = ("name", "path")
 LOCK = threading.Lock()
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 ENGINE_PATH_RE = re.compile(r"^/api/engines/([a-z0-9][a-z0-9_-]{0,63})$")
-ENGINE_ACTION_RE = re.compile(r"^/api/engine/([a-z0-9][a-z0-9_-]{0,63})/(start|stop|autostart)$")
+ENGINE_ACTION_RE = re.compile(r"^/api/engine/([a-z0-9][a-z0-9_-]{0,63})/(start|stop|restart|autostart)$")
+ENGINE_CONFIG_RE = re.compile(r"^/api/engine/([a-z0-9][a-z0-9_-]{0,63})/config$")
 POLL_PATHS = frozenset(("/api/state", "/api/logs"))
+MAX_CONFIG_BYTES = 1024 * 1024
 log = logging.getLogger("iinferences")
 
 LOG_BUFFER_LIMIT = 200
@@ -320,6 +328,21 @@ def load_engines():
             data = read_block(path, "engine")
             engines.append(dict(data, id=path.stem))
     return engines
+
+
+def engine_config_file(engine):
+    """Файл конфигурации самого движка — путь из ключа config_file.
+
+    Возвращает (path, error): path пустой, если ключ не задан или файла нет.
+    Файл должен уже существовать: пульт правит конфиг движка, а не создаёт его.
+    """
+    raw = engine["params"].get("config_file", "").strip()
+    if not raw:
+        return None, "у движка не задан путь к файлу конфига — заполни config_file"
+    target = Path(raw).expanduser()
+    if not target.is_file():
+        return None, "файл конфига не найден: %s" % target
+    return target, ""
 
 
 def port_open(port, timeout=1.0):
@@ -1200,6 +1223,12 @@ class Handler(BaseHTTPRequestHandler):
                                     "warnings": manager["warnings"], "errors": manager["errors"],
                                     "autostart": manager_autostart()})
 
+        found = ENGINE_CONFIG_RE.match(path)
+        if found:
+            if not self._require_token():
+                return
+            return self._engine_config(found.group(1))
+
         if path == "/api/logs":
             if not self._require_token():
                 return
@@ -1312,8 +1341,44 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, {"ok": True,
                                 "note": "пульт перезапускается; страница обновится сама"})
 
+    def _engine_config(self, engine_id):
+        """Текст файла конфигурации движка — читается по пути из config_file."""
+        engine = next((e for e in load_engines() if e["id"] == engine_id), None)
+        if not engine:
+            return self._json(404, {"ok": False, "error": "движок '%s' не найден" % engine_id})
+        target, error = engine_config_file(engine)
+        if not target:
+            return self._json(400, {"ok": False, "error": error})
+        try:
+            if target.stat().st_size > MAX_CONFIG_BYTES:
+                return self._json(400, {"ok": False,
+                                        "error": "файл конфига больше %d МБ — не открываю"
+                                                % (MAX_CONFIG_BYTES // (1024 * 1024))})
+            text = target.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            log.error("конфиг движка %s не читается: %s", target, exc)
+            return self._json(500, {"ok": False, "error": "файл не читается: %s" % exc})
+        return self._json(200, {"ok": True, "path": str(target), "text": text})
+
+    def _engine_config_write(self, engine_id, body):
+        """Запись отредактированного файла конфигурации движка."""
+        engine = next((e for e in load_engines() if e["id"] == engine_id), None)
+        if not engine:
+            return self._json(404, {"ok": False, "error": "движок '%s' не найден" % engine_id})
+        target, error = engine_config_file(engine)
+        if not target:
+            return self._json(400, {"ok": False, "error": error})
+        try:
+            with LOCK:
+                target.write_text(body.get("text", ""), encoding="utf-8")
+        except OSError as exc:
+            log.error("конфиг движка %s не записан: %s", target, exc)
+            return self._json(500, {"ok": False, "error": "файл не записан: %s" % exc})
+        log.info("конфиг движка %s записан: %s", engine_id, target)
+        return self._json(200, {"ok": True, "path": str(target)})
+
     def _engine_action(self, engine_id, action, body):
-        """start / stop / autostart под одним мьютексом."""
+        """start / stop / restart / autostart под одним мьютексом."""
         engines = load_engines()
         engine = next((e for e in engines if e["id"] == engine_id), None)
         if not engine:
@@ -1334,6 +1399,16 @@ class Handler(BaseHTTPRequestHandler):
                     write_state_file(manager, engine_id)
             elif action == "stop":
                 result = stop_engine(engine)
+            elif action == "restart":
+                # Перезапуск нужен после правки конфига движка: он читает его
+                # только при старте. Останавливаем и запускаем заново сами.
+                stopped = stop_engine(engine)
+                if not stopped["ok"]:
+                    result = stopped
+                else:
+                    result = start_with_exclusion(engine, engines, allow_parallel)
+                    if result["ok"]:
+                        write_state_file(manager, engine_id)
             elif action == "autostart":
                 result = set_autostart(engine, bool(body.get("enabled")), engines, allow_parallel)
             else:
@@ -1364,6 +1439,10 @@ class Handler(BaseHTTPRequestHandler):
                                         "warnings": result["warnings"]})
             return self._json(200, {"ok": True, "warnings": result["warnings"],
                                     "note": "смена port требует перезапуска пульта"})
+
+        found = ENGINE_CONFIG_RE.match(path)
+        if found:
+            return self._engine_config_write(found.group(1), body)
 
         found = ENGINE_PATH_RE.match(path)
         if found:

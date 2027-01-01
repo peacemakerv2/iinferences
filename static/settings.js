@@ -43,6 +43,8 @@ if (urlToken) {
 let current = null;      // { kind: 'engine'|'manager', id }
 let savedText = '';
 let allowParallel = false;
+let cfgMode = null;      // { id, path } — в редакторе открыт файл конфига движка
+const cfgDraft = {};     // введённые пути: перерисовка списка не стирает ввод
 
 const $ = (id) => document.getElementById(id);
 
@@ -122,14 +124,19 @@ function renderList() {
 
   items.forEach((engine) => {
     const active = current && current.kind === 'engine' && current.id === engine.id;
-    const item = el('button', 'list-item' + (active ? ' active' : ''));
-    item.type = 'button';
-    item.appendChild(el('span', null, engine.name));
-    if (engine.pending) item.appendChild(el('span', 'tag', 'новый'));
-    if (active && isDirty()) item.appendChild(el('span', 'dot', '•'));
-    if (engine.errors.length) item.appendChild(el('span', 'tag err', 'ошибка'));
-    if (!engine.pending) item.addEventListener('click', () => selectEngine(engine.id));
-    box.appendChild(item);
+    const card = el('div', 'engine-card' + (active ? ' active' : ''));
+
+    const head = el('button', 'engine-head');
+    head.type = 'button';
+    head.appendChild(el('span', 'engine-name', engine.name));
+    if (engine.pending) head.appendChild(el('span', 'tag', 'новый'));
+    if (active && isDirty()) head.appendChild(el('span', 'dot', '•'));
+    if (engine.errors.length) head.appendChild(el('span', 'tag err', 'ошибка'));
+    if (!engine.pending) head.addEventListener('click', () => selectEngine(engine.id));
+    card.appendChild(head);
+
+    if (!engine.pending) card.appendChild(configRow(engine));
+    box.appendChild(card);
   });
 
   if (!items.length) box.appendChild(el('div', 'hint', 'движков нет'));
@@ -143,6 +150,49 @@ function renderList() {
   if (managerActive && isDirty()) managerButton.appendChild(el('span', 'dot', '•'));
   managerButton.addEventListener('click', selectManager);
   managerItem.appendChild(managerButton);
+}
+
+/* Карточка движка снизу: путь к его файлу конфигурации и кнопки.
+ * «править» открывает файл в редакторе, «сохранить» пишет правки в файл,
+ * «перезапуск» перечитывает конфиг заново. */
+function configRow(engine) {
+  const row = el('div', 'engine-config');
+
+  const input = el('input', 'cfg-path');
+  input.type = 'text';
+  input.spellcheck = false;
+  input.placeholder = 'путь к файлу конфига движка';
+  input.value = cfgDraft[engine.id] === undefined
+    ? readKey(engine.text, 'config_file')
+    : cfgDraft[engine.id];
+  input.addEventListener('input', () => { cfgDraft[engine.id] = input.value; });
+  row.appendChild(input);
+
+  const actions = el('div', 'cfg-actions');
+
+  const editBtn = el('button', 'btn', 'править');
+  editBtn.type = 'button';
+  editBtn.title = 'открыть файл в редакторе справа';
+  editBtn.addEventListener('click', () => openConfig(engine.id));
+  actions.appendChild(editBtn);
+
+  const saveBtn = el('button', 'btn primary', 'сохранить');
+  saveBtn.type = 'button';
+  saveBtn.title = cfgMode && cfgMode.id === engine.id
+    ? 'записать текст из редактора в этот файл'
+    : 'сначала открой файл кнопкой «править»';
+  saveBtn.disabled = !(cfgMode && cfgMode.id === engine.id);
+  saveBtn.addEventListener('click', () => saveConfig(engine.id));
+  actions.appendChild(saveBtn);
+
+  const restartBtn = el('button', 'btn', 'перезапуск');
+  restartBtn.type = 'button';
+  restartBtn.title = 'остановить и запустить движок заново';
+  restartBtn.addEventListener('click', () => restartEngine(engine.id));
+  actions.appendChild(restartBtn);
+
+  row.appendChild(actions);
+  return row;
 }
 
 function renderCheck(result) {
@@ -171,9 +221,12 @@ function selectEngine(id) {
   const engine = engines.find((e) => e.id === id);
   if (!engine) return;
   current = { kind: 'engine', id };
+  cfgMode = null;
   savedText = engine.text;
   $('text').value = engine.text;
   $('editor-title').textContent = engine.name;
+  $('file-row').hidden = true;
+  $('btn-check').hidden = false;
   $('parallel-row').hidden = true;
   $('restart-row').hidden = true;
   $('manager-autostart-row').hidden = true;
@@ -186,10 +239,13 @@ function selectEngine(id) {
 
 function selectManager() {
   current = { kind: 'manager', id: 'manager' };
+  cfgMode = null;
   api('GET', '/api/manager').then((data) => {
     savedText = data.text;
     $('text').value = data.text;
     $('editor-title').textContent = 'Глобальные настройки пульта';
+    $('file-row').hidden = true;
+    $('btn-check').hidden = false;
     $('check-result').hidden = true;
     $('regen-hint').hidden = true;
     hideMsg();
@@ -245,7 +301,11 @@ async function save() {
   const text = $('text').value;
 
   let method, url, payload;
-  if (current.kind === 'manager') {
+  if (cfgMode) {
+    method = 'PUT';
+    url = '/api/engine/' + cfgMode.id + '/config';
+    payload = { text };
+  } else if (current.kind === 'manager') {
     method = 'PUT';
     url = '/api/manager';
     payload = { text };
@@ -262,6 +322,11 @@ async function save() {
   try {
     const data = await api(method, url, payload);
     savedText = text;
+    if (cfgMode) {
+      showMsg('файл сохранён: ' + (data.path || ''), 'ok');
+      renderList();
+      return;
+    }
     if (current.isNew) current.isNew = false;
     showMsg('сохранено' + (data.note ? ' — ' + data.note : ''), 'ok');
     renderCheck({ errors: [], warnings: data.warnings || [] });
@@ -285,6 +350,76 @@ function revert() {
   renderList();
 }
 
+/* Путь к файлу конфига живёт в блоке движка (ключ config_file), поэтому
+ * пишется тем же PUT /api/engines/<id>, что и остальные правки блока. */
+async function saveConfigPath(id) {
+  const engine = engines.find((e) => e.id === id);
+  if (!engine) return;
+  const typed = cfgDraft[id] === undefined ? readKey(engine.text, 'config_file') : cfgDraft[id];
+  const text = setKey(engine.text, 'config_file', typed.trim());
+  await api('PUT', '/api/engines/' + id, { text });
+  engine.text = text;
+  delete cfgDraft[id];
+  if (!cfgMode && current && current.kind === 'engine' && current.id === id) {
+    savedText = text;
+    $('text').value = text;
+  }
+}
+
+async function openConfig(id) {
+  hideMsg();
+  try {
+    await saveConfigPath(id);
+    const data = await api('GET', '/api/engine/' + id + '/config');
+    const engine = engines.find((e) => e.id === id);
+    cfgMode = { id, path: data.path };
+    savedText = data.text;
+    $('text').value = data.text;
+    $('editor-title').textContent = engine ? engine.name : id;
+    $('file-path').textContent = 'файл конфига движка: ' + data.path;
+    $('file-row').hidden = false;
+    $('btn-check').hidden = true;
+    $('btn-repo').hidden = true;
+    $('regen-hint').hidden = true;
+    showMsg('файл открыт', 'ok');
+    renderList();
+  } catch (error) {
+    showMsg(error.message, 'error');
+  }
+}
+
+async function saveConfig(id) {
+  if (!cfgMode || cfgMode.id !== id) {
+    showMsg('сначала открой файл кнопкой «править»', 'error');
+    return;
+  }
+  hideMsg();
+  try {
+    await saveConfigPath(id);
+    const data = await api('PUT', '/api/engine/' + id + '/config', { text: $('text').value });
+    savedText = $('text').value;
+    showMsg('файл сохранён: ' + (data.path || ''), 'ok');
+    renderList();
+  } catch (error) {
+    showMsg(error.message, 'error');
+  }
+}
+
+async function restartEngine(id) {
+  const engine = engines.find((e) => e.id === id);
+  if (!engine) return;
+  if (!confirm('Перезапустить движок ' + (engine.name || id) + '?\n\nОстановит и запустит заново — '
+    + 'правки его конфига вступят в силу. Данные и модели не трогаются.')) return;
+  hideMsg();
+  showMsg('движок перезапускается…', 'ok');
+  try {
+    await api('POST', '/api/engine/' + id + '/restart');
+    showMsg('движок перезапущен', 'ok');
+  } catch (error) {
+    showMsg(error.message, 'error');
+  }
+}
+
 function addEngine() {
   const id = (prompt('id нового движка (строчная латиница, цифры, дефис):') || '').trim().toLowerCase();
   if (!id) return;
@@ -297,9 +432,12 @@ function addEngine() {
     return;
   }
   current = { kind: 'engine', id, isNew: true };
+  cfgMode = null;
   savedText = '';
   $('text').value = engineTemplate(id);
   $('editor-title').textContent = id + ' — новый, не сохранён';
+  $('file-row').hidden = true;
+  $('btn-check').hidden = false;
   $('check-result').hidden = true;
   $('regen-hint').hidden = true;
   $('parallel-row').hidden = true;
@@ -320,6 +458,8 @@ async function deleteEngine() {
   try {
     await api('DELETE', '/api/engines/' + current.id);
     current = null;
+    cfgMode = null;
+    $('file-row').hidden = true;
     await reload();
   } catch (error) {
     showMsg(error.message, 'error');

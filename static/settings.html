@@ -42,6 +42,7 @@
 
     <aside class="side">
       <h2>Движки</h2>
+      <div class="hint side-hint">у карточки движка — путь к её файлу конфигурации</div>
       <div id="engine-list"></div>
       <div class="side-actions">
         <button class="btn" id="btn-add" type="button">Добавить движок</button>
@@ -57,6 +58,8 @@
         <h2 id="editor-title">—</h2>
         <a class="btn" id="btn-repo" href="#" target="_blank" rel="noopener" hidden>Репозиторий</a>
       </div>
+
+      <div id="file-row" class="file-row" hidden><span id="file-path"></span></div>
 
       <textarea id="text" spellcheck="false" placeholder="выбери движок слева"></textarea>
 
