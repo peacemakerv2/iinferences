@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2027 peacemakerv2
+
 'use strict';
 
 /* iinferences — страница пульта: карточки движков, кнопки, автозапуск,

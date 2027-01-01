@@ -180,4 +180,4 @@ python3 server.py --check       # проверить конфиги
 
 ## Лицензия
 
-MIT — см. [LICENSE](LICENSE).
+GNU GPL-3.0-or-later — см. [LICENSE](LICENSE).
