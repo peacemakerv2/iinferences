@@ -372,6 +372,15 @@ $('token-form').addEventListener('submit', (event) => {
   reload();
 });
 
+$('btn-token').addEventListener('click', () => {
+  if (!confirm('Забыть токен в этом браузере?\n\nПульт перестанет пускать команды, '
+    + 'пока ты не введёшь токен заново.')) return;
+  token = '';
+  localStorage.removeItem(TOKEN_KEY);
+  showTokenCard('');
+  $('token-input').focus();
+});
+
 $('btn-check').addEventListener('click', check);
 $('btn-save').addEventListener('click', save);
 $('btn-revert').addEventListener('click', revert);

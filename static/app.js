@@ -88,16 +88,16 @@ function renderCard(engine, state) {
     card.appendChild(el('div', 'meta', 'режим нескольких движков включён'));
   }
 
-  card.appendChild(metaRow('каталог', engine.path || 'не задан'));
-  card.appendChild(metaRow('порт', engine.port || '—'));
+  card.appendChild(metaRow('Каталог', engine.path || 'не задан'));
+  card.appendChild(metaRow('Порт', engine.port || '—'));
   const unitText = !engine.unit ? 'не задан'
     : engine.unit_source === 'found' ? engine.unit + ' (найден в системе)'
     : engine.unit;
-  card.appendChild(metaRow('юнит', unitText));
+  card.appendChild(metaRow('Юнит', unitText));
 
   if (engine.url) {
     const row = el('div', 'meta');
-    row.appendChild(el('span', 'k', 'адрес'));
+    row.appendChild(el('span', 'k', 'Адрес'));
     const link = el('a', null, engine.url);
     link.href = engine.url;
     link.target = '_blank';
@@ -246,7 +246,7 @@ $('token-form').addEventListener('submit', (event) => {
 
 $('btn-shutdown').addEventListener('click', () => {
   if (!confirm('Выключить пульт iinferences?\n\nСтраница перестанет открываться.\n'
-    + 'Включить обратно: systemctl start iinferences-manager')) return;
+    + 'Включить обратно: systemctl start iinferences-manager.service')) return;
   api('/api/manager/shutdown', 'POST').then((data) => {
     if (timer) {
       clearTimeout(timer);
@@ -258,13 +258,6 @@ $('btn-shutdown').addEventListener('click', () => {
 
 $('btn-settings').addEventListener('click', () => {
   location.href = '/settings' + (token ? '?token=' + encodeURIComponent(token) : '');
-});
-
-$('btn-token').addEventListener('click', () => {
-  token = '';
-  localStorage.removeItem(TOKEN_KEY);
-  showTokenCard('');
-  $('token-input').focus();
 });
 
 if (!token) showTokenCard('');

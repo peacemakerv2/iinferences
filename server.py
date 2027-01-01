@@ -2,9 +2,13 @@
 # -*- coding: utf-8 -*-
 # =====================================================================
 # iinferences — менеджер (пульт) управления ИИ-инференс-движками
-# Версия файла: 0.13 · 2027-01-01 11:13
+# Версия файла: 0.14 · 2027-01-01 11:55
 #
 # Последние правки:
+#   0.14 · 2027-01-01 11:55 — журнал нажатий: любое обращение к API пишется
+#       строкой «метод путь», кроме опроса /api/state и /api/logs; при неудаче
+#       переключения движка пишется, что именно держало хост; wait_engine_down
+#       берёт юнит через resolve_unit, а не из конфига; маршрут /manual.
 #   0.13 · 2027-01-01 11:13 — состояние юнита пишется в журнал только при
 #       изменении: опрос каждые 3 с больше не забивает окно «Логи» строками
 #       «inactive» и «disabled»; ненулевой код таких команд ошибкой не считается.
@@ -160,6 +164,7 @@ LOCK = threading.Lock()
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 ENGINE_PATH_RE = re.compile(r"^/api/engines/([a-z0-9][a-z0-9_-]{0,63})$")
 ENGINE_ACTION_RE = re.compile(r"^/api/engine/([a-z0-9][a-z0-9_-]{0,63})/(start|stop|autostart)$")
+POLL_PATHS = frozenset(("/api/state", "/api/logs"))
 log = logging.getLogger("iinferences")
 
 LOG_BUFFER_LIMIT = 200
@@ -959,19 +964,20 @@ def vram_busy():
 def wait_engine_down(engine, timeout=40):
     """Ждём освобождения хоста: юнит неактивен, порт закрыт, VRAM свободна."""
     port = engine["params"].get("port", "")
-    unit = engine["params"].get("unit", "")
+    unit, _ = resolve_unit(engine)
     deadline = time.time() + timeout
+    holding = ""
     while time.time() < deadline:
         if unit and unit_status(unit) != "stopped":
-            time.sleep(1)
-            continue
-        if port and port_open(port):
-            time.sleep(1)
-            continue
-        if vram_busy():
-            time.sleep(1)
-            continue
-        return True
+            holding = "юнит %s ещё не остановлен" % unit
+        elif port and port_open(port):
+            holding = "порт %s ещё открыт" % port
+        elif vram_busy():
+            holding = "на видеокарте ещё висят процессы"
+        else:
+            return True
+        time.sleep(1)
+    log.error("хост не освободился за %d с: %s", timeout, holding or "причина не известна")
     return False
 
 
@@ -1099,8 +1105,19 @@ class Handler(BaseHTTPRequestHandler):
         return data if isinstance(data, dict) else {}
 
     # -- маршруты -----------------------------------------------------
+    def _log_request(self, method, path):
+        """Журнал нажатий: любое обращение к API, кроме опроса состояния.
+
+        /api/state и /api/logs приходят каждые 3-4 с и затопили бы журнал.
+        """
+        if path in POLL_PATHS:
+            return
+        log.info("%s %s", method, path)
+
     def do_GET(self):
         path = urlparse(self.path).path
+        if path.startswith("/api/"):
+            self._log_request("GET", path)
 
         if path == "/api/state":
             if not self._require_token():
@@ -1137,6 +1154,9 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             return self._static("/static/index.html")
 
+        if path in ("/manual", "/manual.html"):
+            return self._static("/static/manual.html")
+
         if path in ("/settings", "/settings.html"):
             state = self._token_state()
             if state == "missing":
@@ -1154,6 +1174,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not path.startswith("/api/"):
             return self._send(404, "404", "text/plain; charset=utf-8")
+        self._log_request("POST", path)
         if not self._require_token():
             return
         body = self._body()
@@ -1228,7 +1249,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def _engine_action(self, engine_id, action, body):
         """start / stop / autostart под одним мьютексом."""
-        log.info("кнопка «%s» для движка %s", action, engine_id)
         engines = load_engines()
         engine = next((e for e in engines if e["id"] == engine_id), None)
         if not engine:
@@ -1267,6 +1287,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not path.startswith("/api/"):
             return self._send(404, "404", "text/plain; charset=utf-8")
+        self._log_request("PUT", path)
         if not self._require_token():
             return
         body = self._body()
@@ -1298,6 +1319,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not path.startswith("/api/"):
             return self._send(404, "404", "text/plain; charset=utf-8")
+        self._log_request("DELETE", path)
         if not self._require_token():
             return
         found = ENGINE_PATH_RE.match(path)
