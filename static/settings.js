@@ -172,6 +172,7 @@ function selectEngine(id) {
   $('editor-title').textContent = engine.name;
   $('parallel-row').hidden = true;
   $('restart-row').hidden = true;
+  $('manager-autostart-row').hidden = true;
   $('regen-hint').hidden = !(readKey(engine.text, 'start') || readKey(engine.text, 'stop'));
   $('check-result').hidden = true;
   hideMsg();
@@ -191,8 +192,10 @@ function selectManager() {
 
     allowParallel = readKey(data.text, 'allow_parallel') === 'true';
     $('allow-parallel').checked = allowParallel;
+    $('manager-autostart').checked = data.autostart === true;
     $('parallel-row').hidden = false;
     $('restart-row').hidden = false;
+    $('manager-autostart-row').hidden = false;
     $('btn-repo').hidden = true;
     renderList();
   }).catch((error) => showMsg(error.message, 'error'));
@@ -296,6 +299,7 @@ function addEngine() {
   $('regen-hint').hidden = true;
   $('parallel-row').hidden = true;
   $('restart-row').hidden = true;
+  $('manager-autostart-row').hidden = true;
   $('btn-repo').hidden = true;
   hideMsg();
   showMsg('заполни path и port, потом «Сохранить» — файл появится в config/engines/', 'error');
@@ -332,6 +336,22 @@ async function toggleParallel() {
   allowParallel = wanted;
   $('text').value = setKey($('text').value, 'allow_parallel', wanted ? 'true' : 'false');
   await save();
+}
+
+async function toggleManagerAutostart() {
+  const wanted = $('manager-autostart').checked;
+  if (!wanted && !confirm('Выключить автозапуск пульта?\n\nПри включении компьютера пульт '
+    + 'сам не поднимется. Включить обратно: systemctl start iinferences-manager.service')) {
+    $('manager-autostart').checked = true;
+    return;
+  }
+  try {
+    const data = await api('POST', '/api/manager/autostart', { enabled: wanted });
+    showMsg(data.note || 'готово', 'ok');
+  } catch (error) {
+    $('manager-autostart').checked = !wanted;
+    showMsg(error.message, 'error');
+  }
 }
 
 async function restartManager() {
@@ -387,6 +407,7 @@ $('btn-revert').addEventListener('click', revert);
 $('btn-add').addEventListener('click', addEngine);
 $('btn-del').addEventListener('click', deleteEngine);
 $('allow-parallel').addEventListener('change', toggleParallel);
+$('manager-autostart').addEventListener('change', toggleManagerAutostart);
 $('btn-restart').addEventListener('click', restartManager);
 
 $('text').addEventListener('input', renderList);

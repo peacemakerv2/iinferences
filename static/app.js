@@ -157,12 +157,6 @@ function renderCard(engine, state) {
   label.appendChild(box);
   label.appendChild(document.createTextNode(' Автозапуск при включении компьютера'));
   card.appendChild(label);
-  card.appendChild(el('div', 'hint',
-    'пульт сам движок при загрузке не поднимает — автозапуск делает systemd'));
-
-  if (!engine.has_stop) {
-    card.appendChild(el('div', 'hint', 'штатной остановки у движка нет — остановка через systemd'));
-  }
 
   if (engine.read_error || engine.error || engine.errors.length || engine.warnings.length) {
     const notes = el('div', 'notes');

@@ -2,9 +2,12 @@
 # -*- coding: utf-8 -*-
 # =====================================================================
 # iinferences — менеджер (пульт) управления ИИ-инференс-движками
-# Версия файла: 0.15 · 2027-01-01 13:30
+# Версия файла: 0.16 · 2027-01-01 13:50
 #
 # Последние правки:
+#   0.16 · 2027-01-01 13:50 — автозапуск пульта из браузера: POST /api/manager/autostart
+#       и поле autostart в ответе /api/manager; с карточек убраны две пояснительные
+#       надписи про systemd и поле has_stop, которое больше никто не читает.
 #   0.15 · 2027-01-01 13:30 — переключение больше не ломается о видеокарту:
 #       ожидание освобождения хоста смотрит только на юнит и порт, а состав
 #       видеокарты пишется в журнал строкой (на десктопе карту держит Xorg,
@@ -343,7 +346,6 @@ def engine_state(engine, manager, demo):
         "repo": params.get("repo", ""),
         "autostart": params.get("autostart") == "true",
         "exclusive": params.get("exclusive") == "true",
-        "has_stop": bool(params.get("stop")),
         "port": params.get("port", ""),
         "path": params.get("path", ""),
         "unit": params.get("unit", ""),
@@ -887,6 +889,18 @@ def set_autostart(engine, enabled, engines, allow_parallel):
     return result
 
 
+def manager_autostart():
+    """Стоит ли пульт в автозапуске — источник истины systemd, а не конфиг."""
+    return systemctl("is-enabled", MANAGER_UNIT, timeout=10).get("stdout", "") == "enabled"
+
+
+def set_manager_autostart(enabled):
+    result = systemctl("enable" if enabled else "disable", MANAGER_UNIT)
+    if result["ok"]:
+        log.info("автозапуск пульта: %s", "включён" if enabled else "выключен")
+    return result
+
+
 def unit_status(unit):
     if not unit:
         return "stopped"
@@ -1176,7 +1190,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             manager = load_manager()
             return self._json(200, {"ok": True, "text": manager["text"],
-                                    "warnings": manager["warnings"], "errors": manager["errors"]})
+                                    "warnings": manager["warnings"], "errors": manager["errors"],
+                                    "autostart": manager_autostart()})
 
         if path == "/api/logs":
             if not self._require_token():
@@ -1227,6 +1242,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/manager/restart":
             return self._restart_manager()
 
+        if path == "/api/manager/autostart":
+            return self._manager_autostart(bool(body.get("enabled")))
+
         if path == "/api/engines":
             engine_id = str(body.get("id", "")).strip().lower()
             if not ID_RE.match(engine_id):
@@ -1261,6 +1279,17 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, {"ok": True,
                                 "note": "пульт выключается; включить: systemctl start "
                                         + unit_name(MANAGER_UNIT)})
+
+    def _manager_autostart(self, enabled):
+        """Автозапуск своего юнита из браузера: enable/disable iinferences-manager."""
+        result = set_manager_autostart(enabled)
+        if not result["ok"]:
+            return self._json(500, {"ok": False,
+                                    "error": result.get("error") or result.get("stderr")
+                                            or "команда не сработала"})
+        return self._json(200, {"ok": True,
+                                "note": "автозапуск пульта "
+                                        + ("включён" if enabled else "выключен")})
 
     def _restart_manager(self):
         """Перезапуск своего юнита из браузера (п. 8.5.3 плана).
