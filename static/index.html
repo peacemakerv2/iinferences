@@ -41,7 +41,11 @@
   <div id="fatal" class="banner error" hidden></div>
 
   <section id="logs-window" class="logs" hidden>
-    <h2>Логи пульта</h2>
+    <div class="logs-head">
+      <h2>Логи пульта</h2>
+      <button class="btn" id="btn-copy-logs" type="button">Скопировать логи</button>
+      <span class="hint" id="copy-note"></span>
+    </div>
     <pre id="logs-text"></pre>
   </section>
 

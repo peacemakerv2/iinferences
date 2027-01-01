@@ -62,8 +62,8 @@
           <input type="checkbox" id="allow-parallel">
           Несколько движков одновременно
         </label>
-        <div class="hint">на хосте 8 GB VRAM, Strata уже держит около 7,7 GB — одновременный
-          запуск почти наверняка закончится ошибкой нехватки памяти</div>
+        <div class="hint">движки делят одну видеокарту — одновременный запуск почти наверняка
+          закончится ошибкой нехватки видеопамяти</div>
       </div>
 
       <div id="restart-row" hidden>
@@ -90,7 +90,11 @@
   </div>
 
   <section id="logs-window" class="logs" hidden>
-    <h2>Логи пульта</h2>
+    <div class="logs-head">
+      <h2>Логи пульта</h2>
+      <button class="btn" id="btn-copy-logs" type="button">Скопировать логи</button>
+      <span class="hint" id="copy-note"></span>
+    </div>
     <pre id="logs-text"></pre>
   </section>
 

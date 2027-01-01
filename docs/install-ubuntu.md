@@ -1,7 +1,7 @@
 # iinferences — установка и настройка на Ubuntu по SSH
 
-Инструкция для целевого хоста: Ubuntu, NVIDIA RTX 2070 (8 GB VRAM), доступ по SSH,
-адрес `192.168.1.72`. Проект ставится в домашний каталог пользователя: `~/iinferences`.
+Инструкция для целевого хоста: Ubuntu с доступом по SSH. Проект ставится в домашний
+каталог пользователя: `~/iinferences`.
 
 **Важно про конфиги.** Реальные `config/manager.cfg` и `config/engines/*.cfg` в репозиторий
 не попадают (они в `.gitignore`: там токен и пути хоста). В репозитории лежат только шаблоны
@@ -71,8 +71,8 @@ cd ~/iinferences
 Вариант B — scp с Windows-машины, из каталога `iinferences`:
 
 ```bash
-ssh scat-learning@192.168.1.72 'mkdir -p ~/iinferences'
-scp -r iinferences_reworked/* scat-learning@192.168.1.72:~/iinferences/
+ssh user@host 'mkdir -p ~/iinferences'
+scp -r iinferences_reworked/* user@host:~/iinferences/
 ```
 
 Отдельного каталога для исходников больше нет: `~/iinferences` и есть и клон,
@@ -127,7 +127,7 @@ cd ~/iinferences && python3 server.py --fill-paths
 `config/engines/strata.cfg`:
 
 ```ini
-path    = /home/scat-learning/4gbVramStrata
+path    = /home/user/4gbVramStrata
 start   = ./run-qwen4-gsq-rco-iq3_xxs.sh
 stop    = ./stop-server.sh
 ```
@@ -135,7 +135,7 @@ stop    = ./stop-server.sh
 `config/engines/swarmui.cfg`:
 
 ```ini
-path    = /home/scat-learning/SwarmUI
+path    = /home/user/SwarmUI
 start   = ./launch-linux.sh --launch_mode none --host 0.0.0.0
 ```
 
@@ -229,7 +229,7 @@ bash install.sh --regen-units    # пересобрать юниты после 
 Открой с любой машины в сети:
 
 ```
-http://192.168.1.72:7800
+http://<IP-хоста>:7800
 ```
 
 Пульт попросит токен — возьми его из вывода `install.sh` или из файла:
@@ -248,7 +248,7 @@ grep token ~/iinferences/config/manager.cfg
 
 ## 6. Настройка через браузер
 
-`http://192.168.1.72:7800/settings` (или кнопка «Настройки» на пульте).
+`http://<IP-хоста>:7800/settings` (или кнопка «Настройки» на пульте).
 
 Каждый движок — один текстовый блок `ключ = значение`. Кнопки:
 

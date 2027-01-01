@@ -2,9 +2,12 @@
 # -*- coding: utf-8 -*-
 # =====================================================================
 # iinferences — менеджер (пульт) управления ИИ-инференс-движками
-# Версия файла: 0.12 · 2027-01-01 10:51
+# Версия файла: 0.13 · 2027-01-01 11:13
 #
 # Последние правки:
+#   0.13 · 2027-01-01 11:13 — состояние юнита пишется в журнал только при
+#       изменении: опрос каждые 3 с больше не забивает окно «Логи» строками
+#       «inactive» и «disabled»; ненулевой код таких команд ошибкой не считается.
 #   0.12 · 2027-01-01 10:51 — юнит передаётся в systemctl полным именем с
 #       .service: sudo сверяет аргументы точно, а в sudoers имена с суффиксом,
 #       поэтому «stop strata» получало отказ «требуется указать пароль» и
@@ -738,7 +741,9 @@ def regen_units():
 
 
 ROOT_ACTIONS = {"start", "stop", "restart", "enable", "disable"}
+READ_ACTIONS = {"is-active", "is-enabled", "status"}
 SYSTEMCTL = shutil.which("systemctl") or "systemctl"
+LAST_READ_STATE = {}
 
 
 def unit_name(unit):
@@ -759,8 +764,9 @@ def systemctl(*args, timeout=60):
     sudo добавляется только там, где он реально нужен: чтение состояния
     (is-active, is-enabled, status) работает и без root.
 
-    Успех команд чтения состояния в журнал не пишется: пульт дёргает их
-    каждые 3 с и они затопили бы 200 строк окна «Логи».
+    Команды чтения состояния пульт дёргает каждые 3 с, поэтому в журнал
+    уходит только изменение состояния — иначе окно «Логи» забито одинаковыми
+    строками. Ненулевой код здесь не ошибка: 3 — это inactive, 1 — disabled.
     """
     if len(args) > 1:
         args = (args[0], unit_name(args[1])) + args[2:]
@@ -780,7 +786,12 @@ def systemctl(*args, timeout=60):
     except OSError as exc:
         log.error("systemctl не запустился: %s — %s", exc, line)
         return {"ok": False, "error": "systemctl не запустился: %s" % exc}
-    if result.returncode != 0:
+    if action in READ_ACTIONS:
+        state = (result.returncode, result.stdout.strip(), result.stderr.strip())
+        if LAST_READ_STATE.get(line) != state:
+            LAST_READ_STATE[line] = state
+            log.info("%s — %s", line, state[1] or state[2] or "код %d" % state[0])
+    elif result.returncode != 0:
         log.error("%s — код %d: %s", line, result.returncode,
                   result.stderr.strip() or result.stdout.strip() or "без сообщения")
     elif action in ROOT_ACTIONS:

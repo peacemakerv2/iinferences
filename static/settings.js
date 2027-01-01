@@ -320,9 +320,8 @@ async function deleteEngine() {
 async function toggleParallel() {
   const wanted = $('allow-parallel').checked;
   if (wanted) {
-    const ok = confirm('На хосте 8 GB VRAM (RTX 2070), и Strata уже держит около 7,7 GB. '
-      + 'Одновременный запуск Strata и SwarmUI почти наверняка закончится ошибкой '
-      + 'нехватки памяти. Включить режим нескольких движков?');
+    const ok = confirm('Движки делят одну видеокарту: одновременный запуск почти наверняка '
+      + 'закончится ошибкой нехватки видеопамяти. Включить режим нескольких движков?');
     if (!ok) { $('allow-parallel').checked = false; return; }
   } else if (allowParallel) {
     if (!confirm('Выключить режим нескольких движков? Если сейчас работают два — один придётся остановить.')) {

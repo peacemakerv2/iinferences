@@ -120,7 +120,11 @@ function renderCard(engine, state) {
 
   const stopBtn = el('button', 'btn danger', 'Остановить');
   stopBtn.disabled = !engine.running && engine.status !== 'starting';
-  stopBtn.addEventListener('click', () => operate(engine.id, 'stop', messageBox));
+  stopBtn.addEventListener('click', () => {
+    if (!confirm('Остановить ' + engine.name + '?\n\nДвижок освободит видеокарту. '
+      + 'Данные и модели не трогаются.')) return;
+    operate(engine.id, 'stop', messageBox);
+  });
   actions.appendChild(stopBtn);
 
   const openBtn = el('a', 'btn', 'Открыть');
@@ -184,8 +188,8 @@ function render(data) {
 
   const parallel = $('banner-parallel');
   parallel.hidden = !data.allow_parallel;
-  parallel.textContent = 'Включён режим нескольких движков одновременно. На хосте 8 GB VRAM '
-    + 'одновременный запуск Strata и SwarmUI почти наверняка закончится ошибкой нехватки памяти.';
+  parallel.textContent = 'Включён режим нескольких движков одновременно. Движки делят одну '
+    + 'видеокарту, и одновременный запуск почти наверняка закончится ошибкой нехватки видеопамяти.';
 
   $('foot').textContent = 'движков в реестре: ' + data.engines.length
     + ' · токен: ' + (token ? 'задан' : 'не задан');

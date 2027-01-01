@@ -34,6 +34,7 @@ function toggleLogs() {
   const open = box.hidden;
   box.hidden = !open;
   logsNode('btn-logs').setAttribute('aria-pressed', String(open));
+  logsNode('copy-note').textContent = '';
   if (open) {
     loadLogs();
     logsTimer = setInterval(loadLogs, LOGS_POLL_MS);
@@ -42,5 +43,42 @@ function toggleLogs() {
     logsTimer = null;
   }
 }
+
+function legacyCopy(text) {
+  return new Promise((resolve, reject) => {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '-1000px';
+    document.body.appendChild(area);
+    area.select();
+    const copied = document.execCommand('copy');
+    document.body.removeChild(area);
+    if (copied) resolve();
+    else reject(new Error('буфер недоступен — выдели текст вручную'));
+  });
+}
+
+/* Пульт слушает 0.0.0.0 по обычному HTTP, а navigator.clipboard работает
+ * только в защищённом контексте и может отказать в праве — при любом отказе
+ * идёт запасной путь через textarea. */
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    return navigator.clipboard.writeText(text).catch(() => legacyCopy(text));
+  }
+  return legacyCopy(text);
+}
+
+logsNode('btn-copy-logs').addEventListener('click', () => {
+  const note = logsNode('copy-note');
+  copyText(logsNode('logs-text').textContent || '').then(() => {
+    note.textContent = 'скопировано';
+    note.className = 'msg ok';
+  }).catch((error) => {
+    note.textContent = error.message;
+    note.className = 'msg error';
+  });
+});
 
 logsNode('btn-logs').addEventListener('click', toggleLogs);

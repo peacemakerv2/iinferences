@@ -173,6 +173,12 @@ code {
 .logs { margin-top: 20px; }
 .logs h2 { margin-bottom: 8px; }
 
+.logs-head {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px;
+}
+.logs-head h2 { margin-bottom: 0; }
+.logs-head .msg { margin: 0; font-size: 13px; }
+
 .logs pre {
   margin: 0; padding: 12px 14px; max-height: 320px; overflow: auto;
   background: var(--bg); color: var(--muted);
