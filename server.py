@@ -2,9 +2,14 @@
 # -*- coding: utf-8 -*-
 # =====================================================================
 # iinferences — менеджер (пульт) управления ИИ-инференс-движками
-# Версия файла: 0.14 · 2027-01-01 11:55
+# Версия файла: 0.15 · 2027-01-01 13:30
 #
 # Последние правки:
+#   0.15 · 2027-01-01 13:30 — переключение больше не ломается о видеокарту:
+#       ожидание освобождения хоста смотрит только на юнит и порт, а состав
+#       видеокарты пишется в журнал строкой (на десктопе карту держит Xorg,
+#       и условие «VRAM свободна» не выполнялось никогда); в журнал добавлены
+#       цепочка переключения, смена состояния движка и его готовность.
 #   0.14 · 2027-01-01 11:55 — журнал нажатий: любое обращение к API пишется
 #       строкой «метод путь», кроме опроса /api/state и /api/logs; при неудаче
 #       переключения движка пишется, что именно держало хост; wait_engine_down
@@ -951,39 +956,48 @@ def unit_log_tail(unit, lines=6):
     return " / ".join(text.splitlines()[-3:])
 
 
-def vram_busy():
-    """Занята ли видеокарта: есть ли в nvidia-smi живые процессы."""
+def vram_apps():
+    """Процессы на видеокарте: строки «pid, имя, память» из nvidia-smi."""
     try:
-        result = subprocess.run(["nvidia-smi", "--query-compute-apps=pid", "--format=csv,noheader"],
+        result = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,name,used_memory",
+                                "--format=csv,noheader"],
                                 capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
-        return False
-    return bool(result.stdout.strip())
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
 def wait_engine_down(engine, timeout=40):
-    """Ждём освобождения хоста: юнит неактивен, порт закрыт, VRAM свободна."""
+    """Ждём освобождения хоста: юнит неактивен, порт закрыт.
+
+    Видеокарту не ждём: процесс движка уходит вместе с группой юнита, а на
+    десктопе карту держит Xorg — условие «VRAM свободна» не выполняется
+    никогда и ломало переключение. Состояние карты пишем в журнал.
+    """
     port = engine["params"].get("port", "")
     unit, _ = resolve_unit(engine)
+    apps = vram_apps()
+    log.info("ожидание хоста: юнит %s, порт %s; на видеокарте: %s",
+             unit or "—", port or "—", ", ".join(apps) or "пусто")
     deadline = time.time() + timeout
-    holding = ""
+    reason = ""
     while time.time() < deadline:
         if unit and unit_status(unit) != "stopped":
-            holding = "юнит %s ещё не остановлен" % unit
+            reason = "юнит %s ещё не остановлен" % unit
         elif port and port_open(port):
-            holding = "порт %s ещё открыт" % port
-        elif vram_busy():
-            holding = "на видеокарте ещё висят процессы"
+            reason = "порт %s ещё открыт" % port
         else:
+            log.info("хост свободен")
             return True
         time.sleep(1)
-    log.error("хост не освободился за %d с: %s", timeout, holding or "причина не известна")
+    log.error("хост не освободился за %d с: %s", timeout, reason or "причина не известна")
     return False
 
 
 def start_with_exclusion(engine, engines, allow_parallel):
     """Запуск с предварительной остановкой конкурента (п. 3.2 плана)."""
     if allow_parallel:
+        log.info("режим нескольких движков: запускаю %s, конкурентов не трогаю", engine["id"])
         return start_engine(engine)
 
     manager = load_manager()
@@ -992,10 +1006,13 @@ def start_with_exclusion(engine, engines, allow_parallel):
             continue
         if not engine_state(rival, manager, False)["running"]:
             continue
+        log.info("конкурент %s работает — останавливаю, чтобы запустить %s",
+                 rival["id"], engine["id"])
         result = stop_engine(rival)
         if not result["ok"]:
-            return {"ok": False, "error": "не удалось остановить %s: %s"
-                    % (rival["id"], result.get("error") or result.get("stderr") or "")}
+            error = result.get("error") or result.get("stderr") or ""
+            log.error("не удалось остановить %s: %s", rival["id"], error)
+            return {"ok": False, "error": "не удалось остановить %s: %s" % (rival["id"], error)}
         if not wait_engine_down(rival):
             return {"ok": False,
                     "error": "%s не освободил хост за отведённое время — остановка зависла; "
@@ -1018,6 +1035,19 @@ def write_state_file(manager, engine_id):
         log.warning("не удалось записать %s: %s", path, exc)
 
 
+LAST_STATUS = {}
+
+
+def note_status(engine_id, status_text):
+    """Смена состояния движка — строка в журнал, иначе переключение не видно.
+
+    Состояние пересобирается каждые 1,5 с, поэтому пишем только изменение.
+    """
+    if LAST_STATUS.get(engine_id) != status_text:
+        LAST_STATUS[engine_id] = status_text
+        log.info("движок %s: %s", engine_id, status_text)
+
+
 def build_state(demo=False):
     now = time.time()
     if not demo and STATE_CACHE["data"] is not None and now - STATE_CACHE["at"] < CACHE_TTL:
@@ -1025,12 +1055,17 @@ def build_state(demo=False):
 
     manager = load_manager()
     engines = load_engines()
+    states = []
+    for engine in engines:
+        state = engine_state(engine, manager, demo)
+        note_status(engine["id"], state["status_text"])
+        states.append(state)
     data = {
         "manager": {k: manager["params"].get(k, MANAGER_DEFAULTS[k]) for k in PUBLIC_MANAGER_KEYS},
         "manager_warnings": manager["warnings"],
         "allow_parallel": manager["params"].get("allow_parallel") == "true",
         "demo": demo,
-        "engines": [engine_state(e, manager, demo) for e in engines],
+        "engines": states,
     }
     if not demo:
         STATE_CACHE.update(at=now, data=data)
