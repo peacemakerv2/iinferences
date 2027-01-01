@@ -2,9 +2,12 @@
 # -*- coding: utf-8 -*-
 # =====================================================================
 # iinferences — менеджер (пульт) управления ИИ-инференс-движками
-# Версия файла: 0.16 · 2027-01-01 13:50
+# Версия файла: 0.17 · 2027-01-01 14:48
 #
 # Последние правки:
+#   0.17 · 2027-01-01 14:48 — /settings отдаётся без токена: в странице нет данных,
+#       API закрыт, а без токона она показывает карточку входа — как главная.
+#       Раньше переход с инструкции давал 401, хотя токен в браузере уже есть.
 #   0.16 · 2027-01-01 13:50 — автозапуск пульта из браузера: POST /api/manager/autostart
 #       и поле autostart в ответе /api/manager; с карточек убраны две пояснительные
 #       надписи про systemd и поле has_stop, которое больше никто не читает.
@@ -1208,14 +1211,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._static("/static/manual.html")
 
         if path in ("/settings", "/settings.html"):
-            state = self._token_state()
-            if state == "missing":
-                return self._send(503, "503: токен не задан — заполни token в config/manager.cfg",
-                                  "text/plain; charset=utf-8")
-            if state != "ok":
-                return self._send(401, "401: нужен токен — открой /settings?token=... "
-                                       "или войди на странице пульта",
-                                  "text/plain; charset=utf-8")
+            # Страница без токена отдаётся: в ней нет данных, а API закрыт токеном.
+            # Как на главной — без токена она показывает карточку входа.
             return self._static("/static/settings.html")
 
         self._send(404, "404 не найдено: %s" % path, "text/plain; charset=utf-8")

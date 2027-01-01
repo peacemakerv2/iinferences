@@ -34,7 +34,7 @@ h2 { font-size: 18px; margin: 0; }
   gap: 16px; flex-wrap: wrap; margin-bottom: 18px;
 }
 
-nav { display: flex; gap: 10px; }
+nav { display: flex; gap: 10px; flex-wrap: wrap; }
 
 .btn {
   display: inline-block;
@@ -128,6 +128,14 @@ code {
 
 @media (max-width: 760px) {
   .settings-grid { grid-template-columns: 1fr; }
+}
+
+/* узкий экран: шапка и метаданные карточки ужимаются, иначе строка кнопок
+   не помещается и страница уезжает вбок */
+@media (max-width: 480px) {
+  body { padding: 18px 14px 40px; }
+  .btn { padding: 9px 13px; font-size: 14.5px; }
+  .meta .k { min-width: 76px; }
 }
 
 .side h2 { margin: 14px 0 8px; font-size: 15px; color: var(--muted); }

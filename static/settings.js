@@ -4,6 +4,7 @@
  * движков и пульта, проверка, сохранение, добавление и удаление движка. */
 
 const TOKEN_KEY = 'iinferences_token';
+const MANAGER_REPO = 'https://github.com/peacemakerv2/iinferences';
 
 function engineTemplate(id) {
   return [
@@ -196,7 +197,8 @@ function selectManager() {
     $('parallel-row').hidden = false;
     $('restart-row').hidden = false;
     $('manager-autostart-row').hidden = false;
-    $('btn-repo').hidden = true;
+    $('btn-repo').hidden = false;
+    $('btn-repo').href = MANAGER_REPO;
     renderList();
   }).catch((error) => showMsg(error.message, 'error'));
 }
