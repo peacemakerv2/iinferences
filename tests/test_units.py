@@ -2,9 +2,12 @@
 # -*- coding: utf-8 -*-
 # =====================================================================
 # iinferences — тесты генерации systemd-юнитов и sudoers
-# Версия файла: 1.3 · 2027-01-01 01:09
+# Версия файла: 1.4 · 2027-01-01 10:51
 #
 # Последние правки:
+#   1.4 · 2027-01-01 10:51 — проверка, что в systemctl уходит полное имя юнита
+#       с .service: sudo сверяет аргументы точно, и «stop strata» не совпадает
+#       со «stop strata.service» из sudoers.
 #   1.3 · 2027-01-01 01:09 — проверки определения каталога движка: юнит даёт
 #       точный путь, поиск по имени берёт только единственный результат,
 #       чужой юнит не учитывается, set_block_key не трогает остальные строки.
@@ -379,6 +382,28 @@ def _():
         assert "Conflicts=strata" in text, text
     finally:
         restore(stub)
+
+
+@case("systemctl_gets_full_unit_name")
+def _():
+    """sudo сверяет аргументы точно: команда обязана совпадать с sudoers."""
+    recorded = []
+
+    def fake_run(command, **kwargs):
+        recorded.append(command)
+        return type("Result", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    original = server.subprocess.run
+    server.subprocess.run = fake_run
+    try:
+        server.systemctl("stop", "strata")
+        server.systemctl("is-active", "strata.service")
+        server.systemctl("restart", server.MANAGER_UNIT)
+        assert server.unit_name("") == ""
+    finally:
+        server.subprocess.run = original
+    assert [command[-1] for command in recorded] == [
+        "strata.service", "strata.service", "iinferences-manager.service"], recorded
 
 
 def main():

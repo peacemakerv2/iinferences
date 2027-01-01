@@ -2,9 +2,19 @@
 # -*- coding: utf-8 -*-
 # =====================================================================
 # iinferences — менеджер (пульт) управления ИИ-инференс-движками
-# Версия файла: 0.10 · 2027-01-01 09:45
+# Версия файла: 0.12 · 2027-01-01 10:51
 #
 # Последние правки:
+#   0.12 · 2027-01-01 10:51 — юнит передаётся в systemctl полным именем с
+#       .service: sudo сверяет аргументы точно, а в sudoers имена с суффиксом,
+#       поэтому «stop strata» получало отказ «требуется указать пароль» и
+#       все кнопки движка не работали; то же для перезапуска пульта.
+#   0.11 · 2027-01-01 10:38 — журнал действий: каждая команда systemctl
+#       пишется в журнал целиком, с префиксом sudo и кодом возврата, отказ
+#       больше не исчезает молча; кнопка движка и её провал пишутся в журнал;
+#       перезапуск пульта логирует свою команду. Успех чтения состояния
+#       (is-active/is-enabled/status) не пишется — опрос каждые 3 с затопил бы
+#       окно «Логи».
 #   0.10 · 2027-01-01 09:45 — два бага с хоста: поиск каталогов считал
 #       вложенное совпадение (SwarmUI/SwarmUITests внутри SwarmUI) отдельным
 #       кандидатом и путь SwarmUI не определял; кнопка «Логи» на обеих
@@ -731,24 +741,50 @@ ROOT_ACTIONS = {"start", "stop", "restart", "enable", "disable"}
 SYSTEMCTL = shutil.which("systemctl") or "systemctl"
 
 
+def unit_name(unit):
+    """Полное имя юнита с суффиксом .service.
+
+    sudo сверяет аргументы команды точно, а в sudoers имена записаны с
+    суффиксом: «stop strata» не совпадает со «stop strata.service» и
+    получает отказ «требуется указать пароль».
+    """
+    if not unit or unit.endswith(".service"):
+        return unit
+    return unit + ".service"
+
+
 def systemctl(*args, timeout=60):
     """systemctl списком аргументов, без shell=True.
 
     sudo добавляется только там, где он реально нужен: чтение состояния
     (is-active, is-enabled, status) работает и без root.
+
+    Успех команд чтения состояния в журнал не пишется: пульт дёргает их
+    каждые 3 с и они затопили бы 200 строк окна «Логи».
     """
+    if len(args) > 1:
+        args = (args[0], unit_name(args[1])) + args[2:]
     command = [SYSTEMCTL] + list(args)
     action = args[0] if args else ""
     if action in ROOT_ACTIONS and hasattr(os, "geteuid") and os.geteuid() != 0:
         command = ["sudo", "-n"] + command
+    line = " ".join(command)
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     except FileNotFoundError:
+        log.error("systemctl не найден: %s", line)
         return {"ok": False, "error": "systemctl не найден — пульт запущен не на Linux-хосте"}
     except subprocess.TimeoutExpired:
+        log.error("systemctl не ответил за %d с: %s", timeout, line)
         return {"ok": False, "error": "systemctl не ответил за %d секунд" % timeout}
     except OSError as exc:
+        log.error("systemctl не запустился: %s — %s", exc, line)
         return {"ok": False, "error": "systemctl не запустился: %s" % exc}
+    if result.returncode != 0:
+        log.error("%s — код %d: %s", line, result.returncode,
+                  result.stderr.strip() or result.stdout.strip() or "без сообщения")
+    elif action in ROOT_ACTIONS:
+        log.info("выполнено: %s", line)
     return {"ok": result.returncode == 0, "code": result.returncode,
             "stdout": result.stdout.strip(), "stderr": result.stderr.strip()}
 
@@ -1156,7 +1192,8 @@ class Handler(BaseHTTPRequestHandler):
         log.info("пульт выключен по запросу из браузера")
         threading.Thread(target=HTTPD.shutdown, daemon=True).start()
         return self._json(200, {"ok": True,
-                                "note": "пульт выключается; включить: systemctl start " + MANAGER_UNIT})
+                                "note": "пульт выключается; включить: systemctl start "
+                                        + unit_name(MANAGER_UNIT)})
 
     def _restart_manager(self):
         """Перезапуск своего юнита из браузера (п. 8.5.3 плана).
@@ -1165,29 +1202,33 @@ class Handler(BaseHTTPRequestHandler):
         Перезапуск ведёт systemd, а наш процесс умрёт вместе со своей группой,
         поэтому команда отдаётся без ожидания и ответ уходит сразу.
         """
-        command = [SYSTEMCTL, "restart", MANAGER_UNIT]
+        command = [SYSTEMCTL, "restart", unit_name(MANAGER_UNIT)]
         if hasattr(os, "geteuid") and os.geteuid() != 0:
             command = ["sudo", "-n"] + command
         try:
             subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
         except OSError as exc:
+            log.error("пульт не перезапустился: %s — %s", exc, " ".join(command))
             return self._json(500, {"ok": False, "error": "не удалось перезапустить: %s" % exc})
-        log.info("пульт перезапускается по запросу из браузера")
+        log.info("пульт перезапускается по запросу из браузера: %s", " ".join(command))
         return self._json(200, {"ok": True,
                                 "note": "пульт перезапускается; страница обновится сама"})
 
     def _engine_action(self, engine_id, action, body):
         """start / stop / autostart под одним мьютексом."""
+        log.info("кнопка «%s» для движка %s", action, engine_id)
         engines = load_engines()
         engine = next((e for e in engines if e["id"] == engine_id), None)
         if not engine:
+            log.error("движок %s не найден в реестре", engine_id)
             return self._json(404, {"ok": False, "error": "движок '%s' не найден" % engine_id})
 
         manager = load_manager()
         allow_parallel = manager["params"].get("allow_parallel") == "true"
 
         if not LOCK.acquire(timeout=1):
+            log.warning("%s %s: другая операция уже идёт — отказано", action, engine_id)
             return self._json(409, {"ok": False,
                                     "error": "операция уже выполняется — дождись окончания"})
         try:
@@ -1206,8 +1247,9 @@ class Handler(BaseHTTPRequestHandler):
 
         invalidate_state()
         if not result["ok"]:
-            return self._json(500, {"ok": False,
-                                    "error": result.get("error") or result.get("stderr") or "команда не сработала"})
+            error = result.get("error") or result.get("stderr") or "команда не сработала"
+            log.error("%s %s не выполнено: %s", action, engine_id, error)
+            return self._json(500, {"ok": False, "error": error})
         return self._json(200, {"ok": True, "note": result.get("stdout", "")})
 
     def do_PUT(self):
