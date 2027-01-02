@@ -4,9 +4,14 @@
 # Copyright (C) 2027 peacemakerv2
 # =====================================================================
 # iinferences — менеджер (пульт) управления ИИ-инференс-движками
-# Версия файла: 0.19 · 2027-01-01 21:11
+# Версия файла: 0.20 · 2027-01-02 09:43
 #
 # Последние правки:
+#   0.20 · 2027-01-02 09:43 — кнопка «Выключить хост» на странице пульта:
+#       POST /api/host/poweroff отдаёт sudo -n systemctl poweroff без ожидания
+#       (хост умрёт раньше, чем systemctl завершится, как и при перезапуске пульта);
+#       sudoers дополнен командой /usr/bin/systemctl poweroff; в --demo-режиме
+#       команда отклоняется — хост при демо-проверке не выключается.
 #   0.19 · 2027-01-01 21:11 — файл конфигурации самого движка правится из браузера:
 #       ключ config_file в блоке движка, GET и PUT /api/engine/<id>/config, действие
 #       restart у /api/engine/<id>/restart. На странице настроек у каждой карточки
@@ -560,7 +565,8 @@ SUDO_ACTIONS = ("start", "stop", "restart", "enable", "disable", "is-active", "s
 
 
 def render_sudoers(user, units=()):
-    """Точечные права: только systemctl над юнитами, которые реально используются.
+    """Точечные права: systemctl над юнитами, которые реально используются,
+    плюс poweroff хоста для кнопки «Выключить хост».
 
     wildcard iinferences-*.service не накрывает юнит с чужим именем: движок
     может переиспользовать уже установленный вручную strata.service, и тогда
@@ -569,8 +575,9 @@ def render_sudoers(user, units=()):
     names = sorted({name for name in units if name} | {MANAGER_UNIT})
     commands = ["/usr/bin/systemctl %s %s.service" % (action, name)
                 for name in names for action in SUDO_ACTIONS]
+    commands.append("/usr/bin/systemctl poweroff")
     return "\n".join([
-        "# iinferences: точечные права — только systemctl над юнитами пульта и движков",
+        "# iinferences: точечные права — systemctl над юнитами пульта и движков плюс poweroff хоста",
         "# проверять перед записью: visudo -c -f /etc/sudoers.d/iinferences",
         "Cmnd_Alias IINFERENCES = %s" % ", ".join(commands),
         "%s ALL=(root) NOPASSWD: IINFERENCES" % user,
@@ -1275,6 +1282,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/manager/autostart":
             return self._manager_autostart(bool(body.get("enabled")))
 
+        if path == "/api/host/poweroff":
+            return self._host_poweroff()
+
         if path == "/api/engines":
             engine_id = str(body.get("id", "")).strip().lower()
             if not ID_RE.match(engine_id):
@@ -1309,6 +1319,29 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(200, {"ok": True,
                                 "note": "пульт выключается; включить: systemctl start "
                                         + unit_name(MANAGER_UNIT)})
+
+    def _host_poweroff(self):
+        """Выключение хоста по кнопке из браузера: sudo systemctl poweroff.
+
+        Команда отдаётся без ожидания: хост умрёт раньше, чем systemctl
+        завершится, и ответ может не дойти до браузера — как при перезапуске пульта.
+        В демо-режиме команда отклоняется: хост при демо-проверке выключать нельзя.
+        """
+        if self.demo:
+            return self._json(400, {"ok": False,
+                                    "error": "демо-режим: хост не выключается"})
+        command = [SYSTEMCTL, "poweroff"]
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            command = ["sudo", "-n"] + command
+        try:
+            subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError as exc:
+            log.error("хост не выключается: %s — %s", exc, " ".join(command))
+            return self._json(500, {"ok": False, "error": "не удалось выключить: %s" % exc})
+        log.info("хост выключается по запросу из браузера: %s", " ".join(command))
+        return self._json(200, {"ok": True,
+                                "note": "хост выключается; включить обратно — кнопкой питания"})
 
     def _manager_autostart(self, enabled):
         """Автозапуск своего юнита из браузера: enable/disable iinferences-manager."""

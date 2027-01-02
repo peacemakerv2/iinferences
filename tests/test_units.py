@@ -4,9 +4,12 @@
 # Copyright (C) 2027 peacemakerv2
 # =====================================================================
 # iinferences — тесты генерации systemd-юнитов и sudoers
-# Версия файла: 1.5 · 2027-01-01 15:22
+# Версия файла: 1.6 · 2027-01-02 09:43
 #
 # Последние правки:
+#   1.6 · 2027-01-02 09:43 — проверка, что sudoers накрывает systemctl poweroff:
+#       кнопка «Выключить хост» исполняет sudo -n systemctl poweroff, и без этой
+#       строки sudo отдаёт отказ «требуется указать пароль».
 #   1.5 · 2027-01-01 15:22 — GPL-3.0-or-later: SPDX-идентификатор и копирайт
 #       добавлены в шапку файла.
 #   1.4 · 2027-01-01 10:51 — проверка, что в systemctl уходит полное имя юнита
@@ -128,6 +131,13 @@ def _():
     assert "/usr/bin/systemctl start strata.service" in text, text
     assert "/usr/bin/systemctl stop strata.service" in text, text
     assert "iinferences-*.service" not in text, text
+
+
+@case("sudoers_covers_host_poweroff")
+def _():
+    """Кнопка «Выключить хост» исполняет systemctl poweroff — он должен быть в sudoers."""
+    text = server.render_sudoers("operator")
+    assert "/usr/bin/systemctl poweroff" in text, text
 
 
 @case("engine_unit_runs_as_user")

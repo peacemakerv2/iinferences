@@ -253,6 +253,18 @@ $('btn-shutdown').addEventListener('click', () => {
   }).catch((error) => showFatal(error.message));
 });
 
+$('btn-poweroff').addEventListener('click', () => {
+  if (!confirm('Выключить хост?\n\nВыполнится команда sudo systemctl poweroff — '
+    + 'компьютер полностью выключится. Включить обратно — только кнопкой питания.')) return;
+  api('/api/host/poweroff', 'POST').then((data) => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    showFatal(data.note || 'хост выключается');
+  }).catch((error) => showFatal(error.message));
+});
+
 $('btn-settings').addEventListener('click', () => {
   location.href = '/settings' + (token ? '?token=' + encodeURIComponent(token) : '');
 });
