@@ -198,6 +198,8 @@ code {
 }
 
 .side-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.side-actions.col { flex-direction: column; }
+.side-actions.col .btn { width: 100%; }
 
 .editor {
   background: var(--card); border: 1px solid var(--line);

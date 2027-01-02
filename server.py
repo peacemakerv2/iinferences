@@ -4,9 +4,13 @@
 # Copyright (C) 2027 peacemakerv2
 # =====================================================================
 # iinferences — менеджер (пульт) управления ИИ-инференс-движками
-# Версия файла: 0.20 · 2027-01-02 09:43
+# Версия файла: 0.21 · 2027-01-02 10:41
 #
 # Последние правки:
+#   0.21 · 2027-01-02 10:41 — кнопки «Выключить пульт» и «Выключить хост» перенесены
+#       со страницы пульта на страницу настроек; добавлена кнопка «Перезагрузить хост»:
+#       POST /api/host/reboot исполняет sudo -n systemctl reboot так же, как poweroff,
+#       без ожидания ответа; sudoers дополнён командой /usr/bin/systemctl reboot.
 #   0.20 · 2027-01-02 09:43 — кнопка «Выключить хост» на странице пульта:
 #       POST /api/host/poweroff отдаёт sudo -n systemctl poweroff без ожидания
 #       (хост умрёт раньше, чем systemctl завершится, как и при перезапуске пульта);
@@ -566,7 +570,7 @@ SUDO_ACTIONS = ("start", "stop", "restart", "enable", "disable", "is-active", "s
 
 def render_sudoers(user, units=()):
     """Точечные права: systemctl над юнитами, которые реально используются,
-    плюс poweroff хоста для кнопки «Выключить хост».
+    плюс poweroff и reboot хоста для кнопок на странице настроек.
 
     wildcard iinferences-*.service не накрывает юнит с чужим именем: движок
     может переиспользовать уже установленный вручную strata.service, и тогда
@@ -576,8 +580,9 @@ def render_sudoers(user, units=()):
     commands = ["/usr/bin/systemctl %s %s.service" % (action, name)
                 for name in names for action in SUDO_ACTIONS]
     commands.append("/usr/bin/systemctl poweroff")
+    commands.append("/usr/bin/systemctl reboot")
     return "\n".join([
-        "# iinferences: точечные права — systemctl над юнитами пульта и движков плюс poweroff хоста",
+        "# iinferences: точечные права — systemctl над юнитами пульта и движков плюс poweroff и reboot хоста",
         "# проверять перед записью: visudo -c -f /etc/sudoers.d/iinferences",
         "Cmnd_Alias IINFERENCES = %s" % ", ".join(commands),
         "%s ALL=(root) NOPASSWD: IINFERENCES" % user,
@@ -1283,7 +1288,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._manager_autostart(bool(body.get("enabled")))
 
         if path == "/api/host/poweroff":
-            return self._host_poweroff()
+            return self._host_command("poweroff")
+
+        if path == "/api/host/reboot":
+            return self._host_command("reboot")
 
         if path == "/api/engines":
             engine_id = str(body.get("id", "")).strip().lower()
@@ -1320,28 +1328,27 @@ class Handler(BaseHTTPRequestHandler):
                                 "note": "пульт выключается; включить: systemctl start "
                                         + unit_name(MANAGER_UNIT)})
 
-    def _host_poweroff(self):
-        """Выключение хоста по кнопке из браузера: sudo systemctl poweroff.
+    def _host_command(self, action):
+        """Выключение или перезагрузка хоста по кнопке из браузера: sudo systemctl <action>.
 
         Команда отдаётся без ожидания: хост умрёт раньше, чем systemctl
         завершится, и ответ может не дойти до браузера — как при перезапуске пульта.
-        В демо-режиме команда отклоняется: хост при демо-проверке выключать нельзя.
+        В демо-режиме команды отклоняются: хост при демо-проверке трогать нельзя.
         """
         if self.demo:
             return self._json(400, {"ok": False,
-                                    "error": "демо-режим: хост не выключается"})
-        command = [SYSTEMCTL, "poweroff"]
+                                    "error": "демо-режим: хост не трогается"})
+        command = [SYSTEMCTL, action]
         if hasattr(os, "geteuid") and os.geteuid() != 0:
             command = ["sudo", "-n"] + command
         try:
             subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
         except OSError as exc:
-            log.error("хост не выключается: %s — %s", exc, " ".join(command))
-            return self._json(500, {"ok": False, "error": "не удалось выключить: %s" % exc})
-        log.info("хост выключается по запросу из браузера: %s", " ".join(command))
-        return self._json(200, {"ok": True,
-                                "note": "хост выключается; включить обратно — кнопкой питания"})
+            log.error("хост %s: %s — %s", action, exc, " ".join(command))
+            return self._json(500, {"ok": False, "error": "не удалось выполнить: %s" % exc})
+        log.info("хост %s по запросу из браузера: %s", action, " ".join(command))
+        return self._json(200, {"ok": True, "note": HOST_NOTES[action]})
 
     def _manager_autostart(self, enabled):
         """Автозапуск своего юнита из браузера: enable/disable iinferences-manager."""

@@ -4,9 +4,12 @@
 # Copyright (C) 2027 peacemakerv2
 # =====================================================================
 # iinferences — тесты генерации systemd-юнитов и sudoers
-# Версия файла: 1.6 · 2027-01-02 09:43
+# Версия файла: 1.7 · 2027-01-02 10:41
 #
 # Последние правки:
+#   1.7 · 2027-01-02 10:41 — проверка sudoers покрывает и systemctl reboot:
+#       кнопка «Перезагрузить хост» исполняет sudo -n systemctl reboot, и без
+#       этой строки sudo отдаёт отказ «требуется указать пароль».
 #   1.6 · 2027-01-02 09:43 — проверка, что sudoers накрывает systemctl poweroff:
 #       кнопка «Выключить хост» исполняет sudo -n systemctl poweroff, и без этой
 #       строки sudo отдаёт отказ «требуется указать пароль».
@@ -133,11 +136,12 @@ def _():
     assert "iinferences-*.service" not in text, text
 
 
-@case("sudoers_covers_host_poweroff")
+@case("sudoers_covers_host_poweroff_and_reboot")
 def _():
-    """Кнопка «Выключить хост» исполняет systemctl poweroff — он должен быть в sudoers."""
+    """Кнопки «Выключить хост» и «Перезагрузить хост» исполняют systemctl poweroff/reboot."""
     text = server.render_sudoers("operator")
     assert "/usr/bin/systemctl poweroff" in text, text
+    assert "/usr/bin/systemctl reboot" in text, text
 
 
 @case("engine_unit_runs_as_user")

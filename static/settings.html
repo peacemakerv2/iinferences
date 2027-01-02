@@ -51,6 +51,14 @@
 
       <h2>Пульт</h2>
       <div id="manager-item"></div>
+
+      <h2>Управление</h2>
+      <div class="side-actions col">
+        <button class="btn danger" id="btn-shutdown" type="button">Выключить пульт</button>
+        <button class="btn danger" id="btn-reboot" type="button">Перезагрузить хост</button>
+        <button class="btn danger" id="btn-poweroff" type="button">Выключить хост</button>
+      </div>
+      <div class="hint side-hint">хост и пульт: systemctl; выключенный хост включает кнопкой питания</div>
     </aside>
 
     <section class="editor">

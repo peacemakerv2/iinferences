@@ -549,6 +549,39 @@ async function restartManager() {
   showMsg('пульт не ответил за 60 секунд — проверь: systemctl status iinferences-manager', 'error');
 }
 
+async function shutdownManager() {
+  if (!confirm('Выключить пульт iinferences?\n\nСтраница перестанет открываться.\n'
+    + 'Включить обратно: systemctl start iinferences-manager.service')) return;
+  try {
+    const data = await api('POST', '/api/manager/shutdown');
+    showMsg(data.note || 'пульт выключается', 'ok');
+  } catch (error) {
+    showMsg(error.message, 'error');
+  }
+}
+
+async function rebootHost() {
+  if (!confirm('Перезагрузить хост?\n\nВыполнится команда sudo systemctl reboot — '
+    + 'компьютер перезагрузится, пульт и все движки остановятся.')) return;
+  try {
+    const data = await api('POST', '/api/host/reboot');
+    showMsg(data.note || 'хост перезагружается', 'ok');
+  } catch (error) {
+    showMsg(error.message, 'error');
+  }
+}
+
+async function poweroffHost() {
+  if (!confirm('Выключить хост?\n\nВыполнится команда sudo systemctl poweroff — '
+    + 'компьютер полностью выключится. Включить обратно — только кнопкой питания.')) return;
+  try {
+    const data = await api('POST', '/api/host/poweroff');
+    showMsg(data.note || 'хост выключается', 'ok');
+  } catch (error) {
+    showMsg(error.message, 'error');
+  }
+}
+
 function setKey(text, key, value) {
   const pattern = new RegExp('^([^\\S\\n]*' + key + '[^\\S\\n]*=[^\\S\\n]*).*$', 'm');
   if (pattern.test(text)) return text.replace(pattern, '$1' + value);
@@ -580,6 +613,9 @@ $('btn-del').addEventListener('click', deleteEngine);
 $('allow-parallel').addEventListener('change', toggleParallel);
 $('manager-autostart').addEventListener('change', toggleManagerAutostart);
 $('btn-restart').addEventListener('click', restartManager);
+$('btn-shutdown').addEventListener('click', shutdownManager);
+$('btn-reboot').addEventListener('click', rebootHost);
+$('btn-poweroff').addEventListener('click', poweroffHost);
 
 $('text').addEventListener('input', renderList);
 
